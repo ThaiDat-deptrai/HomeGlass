@@ -46,12 +46,9 @@ export const APP_SUBSCRIPTIONS = [
     `${ROOT}/dev/+/+/state`,
     `${ROOT}/dev/+/+/attrs`,
     `${ROOT}/dev/+/+/event`,
-    `${ROOT}/node/+/status`,
-    `${ROOT}/node/+/temp`,
-    `${ROOT}/node/+/health`,
-    `${ROOT}/node/+/log`,
-    `${ROOT}/node/+/update`,
-    `${ROOT}/node/0/tg`,
+    // Gộp mọi tin của ESP vào 1 kênh: máy chủ EMQX miễn phí chỉ cho nghe tối đa 10 kênh.
+    // (status, temp, health, log, update, tg; các loại khác app tự bỏ qua)
+    `${ROOT}/node/+/+`,
     `${ROOT}/home/+`
 ];
 

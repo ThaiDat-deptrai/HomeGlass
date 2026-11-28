@@ -23,7 +23,12 @@ import {
 import { logError } from '../core/errlog.js';
 
 /** Địa chỉ máy chủ MQTT (không phải bí mật). Đổi được ở màn hình đăng nhập. */
-export const DEFAULT_BROKER = 'wss://130d14182c00498e952cad93f9325420.s1.eu.hivemq.cloud:8884/mqtt';
+export const DEFAULT_BROKER = 'wss://ice11186.ala.asia-southeast1.emqxsl.com:8084/mqtt'; // EMQX Cloud Serverless (Singapore)
+
+// Máy chủ cũ đã ngừng (HiveMQ Serverless bị xóa 31/12/2026): máy nào còn nhớ địa chỉ cũ thì tự dùng máy chủ mới,
+// tài khoản giữ nguyên -> không phải đăng nhập lại.
+const RETIRED_BROKERS = ['130d14182c00498e952cad93f9325420.s1.eu.hivemq.cloud'];
+const brokerUrl = url => (!url || RETIRED_BROKERS.some(h => url.includes(h)) ? DEFAULT_BROKER : url);
 
 // Thư viện Paho MQTT; integrity = chữ ký: file trên CDN bị sửa thì trình duyệt từ chối chạy
 const PAHO_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js';
@@ -67,7 +72,7 @@ const randomId = () => Math.random().toString(36).slice(2, 10);
  *               lỗi { auth: true } nếu sai tài khoản, { network: true } nếu không tới được máy chủ.
  */
 export function createMqttTransport(auth) {
-    const url = auth.url || DEFAULT_BROKER;
+    const url = brokerUrl(auth.url);
     const clientId = `hg-app-${randomId()}`;
 
     let handlers = null;
@@ -158,6 +163,9 @@ export function createMqttTransport(auth) {
             if (client !== c) return;
             connected = false;
             clearTimeout(settleTimer);
+            backlog = []; // mất mạng: bỏ tin đang xếp hàng (không để lệnh cũ tự chạy lúc có mạng lại)
+            clearTimeout(drainTimer);
+            drainTimer = null;
             lostListeners.forEach(fn => safe(fn, 'Mất kết nối'));
             if (resp?.errorCode) logError('Mất kết nối tới nhà', resp.errorMessage || `mã ${resp.errorCode}`);
             setStatus('offline');
@@ -243,9 +251,37 @@ export function createMqttTransport(auth) {
         try { fn(); } catch (e) { logError(where, e); }
     }
 
-    /** Gửi 1 tin. Mất kết nối -> trả false (không xếp hàng). */
-    function publish(topic, payload, { retained = false, qos = 1 } = {}) {
+    // Máy chủ EMQX miễn phí cho mỗi máy gửi tối đa 10 tin / giây. Giữ ở 8: bấm đèn vẫn đi ngay,
+    // chỉ khi gửi dồn (vd lưu cấu hình = 10 tin một lúc) thì các tin sau xếp hàng vài trăm mili giây.
+    const RATE_MAX = 8;
+    const sentAt = [];
+    let backlog = [];
+    let drainTimer = null;
+
+    function drain() {
+        drainTimer = null;
+        while (backlog.length) {
+            const now = Date.now();
+            while (sentAt.length && now - sentAt[0] >= 1000) sentAt.shift();
+            if (sentAt.length >= RATE_MAX) {
+                drainTimer = setTimeout(drain, 1000 - (now - sentAt[0]) + 5);
+                return;
+            }
+            sendNow(...backlog.shift());
+        }
+    }
+
+    /** Gửi 1 tin. Mất kết nối -> trả false (không xếp hàng lúc mất mạng). */
+    function publish(topic, payload, opts) {
         if (!connected || !client) return false;
+        backlog.push([topic, payload, opts]);
+        if (!drainTimer) drain();
+        return true;
+    }
+
+    function sendNow(topic, payload, { retained = false, qos = 1 } = {}) {
+        if (!connected || !client) return false;
+        sentAt.push(Date.now());
         try {
             const m = new window.Paho.MQTT.Message(payload);
             m.destinationName = topic;
