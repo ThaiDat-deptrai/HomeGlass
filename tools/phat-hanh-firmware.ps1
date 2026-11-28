@@ -35,7 +35,8 @@ if (Test-Path $secretFile) {
     foreach ($line in Get-Content $secretFile -Encoding UTF8) {
         if ($line -match '^\s*#define\s+(HG_\w+)\s+"([^"]*)"') {
             $name = $Matches[1]; $value = $Matches[2]
-            if ($value.Trim().Length -ge 6 -and $name -ne 'HG_MQTT_PORT') { $secrets += @{ name = $name; value = $value } }
+            # Địa chỉ máy chủ MQTT không phải bí mật (firmware ghi sẵn để tự chuyển máy chủ) -> không kiểm
+            if ($value.Trim().Length -ge 6 -and $name -notin @('HG_MQTT_PORT', 'HG_MQTT_HOST')) { $secrets += @{ name = $name; value = $value } }
         }
     }
 } else {

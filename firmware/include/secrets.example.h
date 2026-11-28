@@ -12,8 +12,8 @@
 #define HG_WIFI_SSID2 ""
 #define HG_WIFI_PASS2 ""
 
-// ----- Máy chủ MQTT (HiveMQ) - chỉ ESP trung tâm dùng -----
-#define HG_MQTT_HOST "130d14182c00498e952cad93f9325420.s1.eu.hivemq.cloud"
+// ----- Máy chủ MQTT (EMQX Cloud Serverless) - chỉ ESP trung tâm dùng -----
+#define HG_MQTT_HOST "ice11186.ala.asia-southeast1.emqxsl.com"
 #define HG_MQTT_PORT 8883
 #define HG_MQTT_USER "esp-gia-lap"
 #define HG_MQTT_PASS "MAT_KHAU_MQTT"

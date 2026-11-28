@@ -126,6 +126,14 @@ static String nodeTopic(uint8_t id, const char *what) { return "hg/node/" + Stri
 
 static bool publishRaw(const String &topic, const String &payload, bool retained) {
     if (!mqtt.connected()) return false;
+    // Máy chủ EMQX miễn phí cho gửi tối đa 10 tin / giây: giữ ở 8 tin / giây cho chắc.
+    // Bình thường không bao giờ chạm tới; chỉ lúc vừa kết nối (gửi dồn tình trạng các ESP) mới phải chờ chút.
+    static uint32_t sentAt[8] = {0};
+    static uint8_t slot = 0;
+    int32_t wait = 1000 - (int32_t)(millis() - sentAt[slot]);
+    if (sentAt[slot] && wait > 0) delay(wait);
+    sentAt[slot] = millis();
+    slot = (slot + 1) % 8;
     return mqtt.publish(topic.c_str(), (const uint8_t *)payload.c_str(), payload.length(), retained);
 }
 
@@ -1295,6 +1303,48 @@ static void publishMasterHealth() {
     publishJson(nodeTopic(HG_MASTER_ID, "health"), d, true);
 }
 
+// ----- Chuyển máy chủ MQTT qua cập nhật online (không cần cắm USB) -----
+// HiveMQ Serverless bị xóa 31/12/2026 -> sang EMQX Cloud (tài khoản + mật khẩu giữ nguyên).
+// Địa chỉ máy chủ không phải bí mật nên ghi thẳng ở đây. Mạch đang nhớ HiveMQ thì thử EMQX trước;
+// EMQX không vào được (vd chưa tạo tài khoản) thì quay lại HiveMQ, không bao giờ mất kết nối vì chuyển.
+// Vào được EMQX -> nhớ luôn vào flash, lần sau khởi động đi thẳng EMQX.
+static const char *const MQTT_RETIRED_HOST = "130d14182c00498e952cad93f9325420.s1.eu.hivemq.cloud";
+static const char *const MQTT_NEW_HOST = "ice11186.ala.asia-southeast1.emqxsl.com";
+static String mqttAltHost;      // máy chủ dự phòng ("" = không có)
+static uint8_t mqttHostFails = 0;
+
+static void mqttSetupHost() {
+    if (sec.mqttHost == MQTT_RETIRED_HOST) {
+        mqttAltHost = sec.mqttHost;
+        sec.mqttHost = MQTT_NEW_HOST;
+        Serial.printf("[mqtt] chuyển máy chủ: thử %s (dự phòng: máy chủ cũ)\n", MQTT_NEW_HOST);
+    }
+    mqtt.setServer(sec.mqttHost.c_str(), sec.mqttPort);
+}
+
+/** Không vào được máy chủ này mấy lần liền -> đổi sang máy chủ dự phòng. */
+static void mqttMaybeSwitchHost(bool authFail) {
+    if (!mqttAltHost.length() || (++mqttHostFails < 3 && !authFail)) return;
+    std::swap(sec.mqttHost, mqttAltHost);
+    mqttHostFails = 0;
+    mqtt.setServer(sec.mqttHost.c_str(), sec.mqttPort);
+    mqttRetryAt = millis() + 1000;
+    mqttBackoff = 1000;
+    Serial.printf("[mqtt] đổi sang máy chủ %s\n", sec.mqttHost.c_str());
+}
+
+/** Vào được máy chủ mới: nhớ luôn, bỏ máy chủ cũ. */
+static void mqttHostConnected() {
+    mqttHostFails = 0;
+    if (!mqttAltHost.length() || sec.mqttHost != MQTT_NEW_HOST) return;
+    Preferences p;
+    p.begin("hgsec", false);
+    p.putString("host", sec.mqttHost);
+    p.end();
+    mqttAltHost = "";
+    publishLog(HG_MASTER_ID, "Đã chuyển sang máy chủ MQTT mới (EMQX Cloud)", tg::AL_OTA);
+}
+
 static void connectMqtt() {
     String cid = "hg-master-" + WiFi.macAddress();
     cid.replace(":", "");
@@ -1311,6 +1361,7 @@ static void connectMqtt() {
         Serial.printf("[mqtt] lỗi %d%s %s\n", st, mqttAuthFail ? " (SAI tài khoản / mật khẩu MQTT)" : "", err);
         mqttRetryAt = millis() + (mqttAuthFail ? 60000 : mqttBackoff);
         mqttBackoff = std::min<uint32_t>(mqttBackoff * 2, 30000);
+        mqttMaybeSwitchHost(mqttAuthFail);
         return;
     }
     Serial.println("[mqtt] đã kết nối");
@@ -1321,6 +1372,7 @@ static void connectMqtt() {
     for (const char *s : subs) mqtt.subscribe(s, 1);
     publishMasterHealth();
     publishTgStatus();
+    mqttHostConnected();
     // Vừa cập nhật qua mạng và đã lên lại được máy chủ: chốt bản mới là tốt
     if (otaPendingVerify()) {
         otaMarkValid();
@@ -1491,7 +1543,7 @@ void setup() {
 
     tls.setCACert(HG_ROOT_CA);
     tls.setHandshakeTimeout(20);
-    mqtt.setServer(sec.mqttHost.c_str(), sec.mqttPort);
+    mqttSetupHost();
     mqtt.setBufferSize(16384);
     mqtt.setKeepAlive(30);
     mqtt.setSocketTimeout(10);
