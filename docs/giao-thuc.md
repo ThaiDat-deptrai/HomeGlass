@@ -135,6 +135,23 @@ Làm thử không cần mạch: mở [`tools/esp-gia-lap.html`](../tools/esp-gia
 - Lệnh: trung tâm gửi `CMD`. ESP phòng trả `ACK` ngay, rồi trả `STATE` khi servo gạt **xong**. Không có ACK thì gửi lại 5 lần (150, 300, 450… ms).
 - ESP phòng gửi **heartbeat** mỗi 10 giây: nhiệt độ, công suất phát, chất lượng sóng, trạng thái mọi kênh, lý do khởi động lại.
 
+### Đèn cầu thang (từ firmware 0.4.0)
+
+Bảng kênh: dòng cầu thang có `ch = 0`, `on` = **số bậc**, cờ `FLAG_STAIRS_PCA` (0x02) = app chọn mạch PCA9685 (không có cờ = MCP23017). Mỗi ESP chạy **1** cầu thang (tối đa 16 bậc).
+
+| Gói | Chiều | Nội dung |
+|---|---|---|
+| `STAIRS_CFG` (10) | trung tâm → phòng | `idx` (dòng bảng kênh) + cài đặt (`StairsCfg`: độ sáng, hiệu ứng, tốc độ, tự bật, giữ bao lâu, hẹn giờ, ban đêm, đèn dẫn đường, đèn nền, toạ độ nhà, múi giờ) + `crc` (CRC32 của cài đặt) |
+| `STAIRS_INFO` (11) | phòng → trung tâm | `idx`, `cfgCrc` (cài đặt đang giữ), `hw` (bit: 1 = PCA9685, 2 = MCP23017, 4 = cảm biến dưới, 8 = cảm biến trên). Gửi cùng heartbeat và ngay khi nhận cài đặt |
+| `EVENT` (12) | phòng → trung tâm | `idx`, `kind` (1 = có người), `dir` (0 = đi lên, 1 = đi xuống) |
+
+- App gửi `hg/dev/<key>/cfg` → trung tâm gộp vào `attrs` (giữ lại trên máy chủ) → đổi sang `StairsCfg` → gửi `STAIRS_CFG`. Thiếu mục nào thì dùng mặc định giống `STAIRS_DEFAULTS` của app.
+- ESP cầu thang lưu cài đặt vào flash. `cfgCrc` trong `STAIRS_INFO` khác bản trung tâm tính → trung tâm gửi lại (cách nhau ≥ 2 giây). `cfgCrc = 0` = ESP đang dùng mặc định.
+- Bật/tắt bằng app: `CMD` như thiết bị thường, ESP trả `ACK` rồi `STATE` ngay. Cảm biến / hẹn giờ tự bật tắt: ESP gửi `STATE` với `id = 0` → trung tâm gửi `state` lên app.
+- `EVENT` → trung tâm gửi `hg/dev/<key>/event` `{"v":1,"kind":"motion","dir":"up"}` (không giữ lại).
+- `hw` thiếu mạch / cảm biến → trung tâm ghi vào **Nhật ký lỗi** (mỗi lần đổi 1 lần, không lặp).
+- ESP bản cũ không biết gói 10–12 → tự bỏ qua.
+
 ## 7. Đổi giao thức về sau
 
 - Chỉ **thêm** trường mới: không cần tăng `v`, bên cũ tự bỏ qua trường lạ.

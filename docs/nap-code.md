@@ -26,6 +26,26 @@ Mở `firmware/include/secrets.h` (đã có sẵn trên máy bạn, **không lê
 
 > 💾 Chép file `secrets.h` ra USB hoặc ghi chú riêng. Mất máy tính mà không còn file này thì phải tạo khóa mới và nạp lại tất cả ESP.
 
+## ⚡ Cách nhanh nhất: 1 lệnh cho ESP mới tinh
+
+Cắm ESP vào USB, rồi **bấm đúp `tools\nap-esp-moi.bat`** và gõ số ESP (hoặc chạy lệnh dưới, `6` = số ESP, `0` = ESP trung tâm):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\nap-esp-moi.ps1 6
+```
+
+Script tự làm hết:
+1. Tìm cổng COM của ESP (cắm nhiều ESP thì hỏi chọn).
+2. Hỏi loại chip: **ESP32-C3** → nạp bản ESP phòng (`node`), **ESP32-S3** → nạp bản trung tâm (`master`). Gõ nhầm số (vd S3 mà gõ 6) thì dừng, không nạp.
+3. Nạp code (cần có `firmware/include/secrets.h`, mục 2).
+4. ESP phòng: tự gõ `id <số>` giùm bạn.
+5. Đọc log tới khi ESP báo **đã thấy ESP trung tâm** (trung tâm: **đã kết nối MQTT**), tối đa 90 giây, rồi in các bước tiếp theo trong app.
+
+Thêm `-KhongNap` để chỉ đặt số + xem log (ESP đã có code), `-Cong COM7` để chọn cổng.
+Script báo lỗi không hỏi được chip? Đóng Serial Monitor, giữ nút **BOOT**, bấm **RESET** (hoặc rút cắm lại USB), thả **BOOT**, chạy lại.
+
+Các mục 3, 4 dưới đây là cách làm bằng tay (để hiểu, hoặc khi script lỗi).
+
 ## 3. Nạp ESP trung tâm (S3)
 
 1. Cắm S3 vào máy tính bằng cổng ghi **COM** (hoặc **UART**). Nếu mạch có 2 cổng USB, đừng cắm cổng "USB".
