@@ -37,6 +37,10 @@ public:
     /** Gọi mỗi vài giây. epoch = giờ chuẩn (0 = chưa có giờ -> không chạy). */
     void loop(uint32_t epoch, RunFn run);
     size_t size() const { return list_.size(); }
+    /** Toạ độ nhà + múi giờ (từ app), cho ESP cầu thang tính giờ mặt trời lặn. */
+    float lat() const { return lat_; }
+    float lon() const { return lon_; }
+    int tzMin() const { return tzMin_; }
 
     /** Phút trong ngày của 1 mốc giờ (cho ngày có "day of year" = yday, 1..366). */
     int minutesOf(const SchedTime &t, int yday) const;

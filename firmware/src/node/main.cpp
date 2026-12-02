@@ -26,10 +26,12 @@
 #include "hg_outputs.h"
 #include "hg_secrets.h"
 #include "hg_sys.h"
+#include "stairs.h"
 
 using namespace hg;
 
 static Secrets sec;  // ESP phòng chỉ cần khóa mạng (đọc từ flash, xem hg_secrets.h)
+static Stairs stairs;  // chỉ chạy khi bảng kênh có "cầu thang" (ESP cầu thang)
 
 static const uint32_t WDT_TIMEOUT_S = 20;
 static const uint32_t SCAN_DWELL_MS = 260;      // nghe mỗi kênh bao lâu khi dò tìm trung tâm
@@ -97,6 +99,35 @@ static void beaconTick() {
     }
 }
 
+/** Trạng thái mọi thiết bị (bit i = thiết bị i bật), kể cả cầu thang. */
+static uint16_t allStates() {
+    uint16_t s = outputs.states();
+    if (stairs.active()) {
+        s &= ~(1u << stairs.idx());
+        if (stairs.isOn()) s |= (1u << stairs.idx());
+    }
+    return s;
+}
+
+/** Bảng kênh có cầu thang không -> bật / tắt phần cầu thang cho khớp. */
+static void applyStairs() {
+    const Table &t = outputs.table();
+    int found = -1, count = 0;
+    bool pinClash = false;
+    for (uint8_t i = 0; i < t.n; i++) {
+        if (t.e[i].act == ACT_STAIRS) { if (found < 0) found = i; count++; }
+        else if (t.e[i].ch >= 1 && t.e[i].ch <= 8) {
+            int pin = HG_CH_PINS[t.e[i].ch - 1];
+            if (pin == HG_STAIRS_XSHUT_BOTTOM || pin == HG_STAIRS_XSHUT_TOP) pinClash = true;
+        }
+    }
+    if (found < 0) return stairs.configure(false, 0, 0, false);
+    const Entry &e = t.e[found];
+    stairs.configure(true, found, e.on, e.flags & FLAG_STAIRS_PCA);
+    if (count > 1) Serial.println("[!] 1 ESP chỉ chạy 1 cầu thang: các cầu thang sau bị bỏ qua (gán sang ESP khác)");
+    if (pinClash) Serial.println("[!] Kênh 1/2 trùng chân XSHUT cảm biến cầu thang (GPIO 4/3): đừng gán thiết bị khác vào 2 kênh này");
+}
+
 // =============================================================
 // Lưu / đọc flash
 // =============================================================
@@ -136,12 +167,17 @@ static void sendHeartbeat() {
     hb.reset = resetCode();
     hb.txDbm = TX_DBM[txStep];
     hb.heap = ESP.getFreeHeap();
-    hb.states = outputs.states();
+    hb.states = allStates();
     hb.linkPct = linkPercent();
     hb.flags = (outputs.hasPca() ? 1 : 0) | (hot ? 2 : 0);
     strncpy(hb.fw, HG_FW_VERSION, sizeof(hb.fw) - 1);
     sendToMaster(MSG_HEARTBEAT, &hb, sizeof(hb));
     adaptTx();
+    if (stairs.active()) {
+        // Cho trung tâm biết đang giữ cài đặt nào (khác thì trung tâm gửi lại) + mạch / cảm biến nào chạy
+        MsgStairsInfo si = {stairs.idx(), stairs.cfgCrc(), stairs.hw()};
+        sendToMaster(MSG_STAIRS_INFO, &si, sizeof(si));
+    }
 }
 
 static void sendLog(const String &text) {
@@ -169,6 +205,25 @@ static void onDone(uint8_t idx, bool on, uint32_t cmdId) {
     stateRepeat = s;
     stateRepeatAt = millis() + 40;
     saveAt = millis() + 3000;  // lưu trạng thái sau 3 giây (gộp nhiều lần bấm, đỡ mòn flash)
+}
+
+/** Cầu thang tự bật / tắt (cảm biến, hẹn giờ) -> báo trung tâm như 1 lần bật/tắt bình thường. */
+static void onStairsState(bool on) { onDone(stairs.idx(), on, 0); }
+
+/** Cảm biến thấy người -> trung tâm đẩy lên app (hg/dev/<key>/event). */
+static void onStairsEvent(uint8_t dir) {
+    MsgEvent ev = {stairs.idx(), EV_MOTION, dir};
+    sendToMaster(MSG_EVENT, &ev, sizeof(ev));
+}
+
+static void onStairsCfg(const Packet &p) {
+    if (p.h.len < sizeof(MsgStairsCfg) || !stairs.active()) return;
+    MsgStairsCfg m;
+    memcpy(&m, p.data, sizeof(m));
+    if (m.idx != stairs.idx() || crc32Of(&m.c, sizeof(m.c)) != m.crc) return;
+    stairs.setCfg(m.c, m.crc);
+    MsgStairsInfo si = {stairs.idx(), stairs.cfgCrc(), stairs.hw()};
+    sendToMaster(MSG_STAIRS_INFO, &si, sizeof(si));  // báo "đã nhận"
 }
 
 // =============================================================
@@ -226,6 +281,7 @@ static void onConfig(const Packet &p) {
     }
     if (t.rev != old.rev) {
         outputs.apply(t, states);
+        applyStairs();
         saveTable(t);
         saveAt = millis() + 1000;
         Serial.printf("[cfg] bảng kênh mới: %u thiết bị\n", t.n);
@@ -243,7 +299,12 @@ static void onCmd(const Packet &p) {
     memcpy(&c, p.data, sizeof(c));
     MsgAck a = {c.id, c.idx, ACK_OK};
     if (c.rev != outputs.table().rev) a.result = ACK_STALE_CONFIG;
-    else a.result = outputs.set(c.idx, c.on, c.id);
+    else if (stairs.active() && c.idx == stairs.idx()) {
+        stairs.set(c.on);
+        sendToMaster(MSG_ACK, &a, sizeof(a));
+        onDone(c.idx, c.on, c.id);  // cầu thang nhận lệnh là chạy ngay -> báo xong luôn
+        return;
+    } else a.result = outputs.set(c.idx, c.on, c.id);
     sendToMaster(MSG_ACK, &a, sizeof(a));
 }
 
@@ -385,8 +446,9 @@ static void serialLoop() {
             const Entry &e = outputs.table().e[i];
             Serial.printf("  %u. kênh %u (%s) %s %s\n", i, e.ch, Outputs::pinName(e.ch).c_str(),
                 e.act == ACT_SERVO ? "servo" : e.act == ACT_RELAY ? "relay" : "cau thang",
-                outputs.states() & (1u << i) ? "BẬT" : "tắt");
+                allStates() & (1u << i) ? "BẬT" : "tắt");
         }
+        stairs.printInfo();
         Serial.printf("  beacon nhận %u | gói bị từ chối %u | gửi OK %u, lỗi %u | mã hóa %s\n",
             (unsigned)beaconCount, (unsigned)net.rejected(), (unsigned)net.sentOk(), (unsigned)net.sentFail(), net.encrypted() ? "có" : "không");
     } else if (line == "debug") {
@@ -412,7 +474,9 @@ void setup() {
     // Đặt relay về trạng thái cũ NGAY khi có điện (trước cả WiFi)
     outputs.begin();
     outputs.onDone(onDone);
+    stairs.begin(&prefs, onStairsState, onStairsEvent, sendLog);
     loadTable();
+    applyStairs();  // cầu thang tự chạy theo cảm biến ngay cả khi chưa thấy trung tâm
 
     setCpuFrequencyMhz(80);  // đủ nhanh cho servo / ESP-NOW, mát hơn nhiều so với 160 MHz
     delay(1500);             // chờ cổng USB sẵn sàng để kịp thấy log
@@ -456,6 +520,7 @@ void loop() {
     serialLoop();
     led.loop();
     outputs.loop();
+    stairs.loop(net.now());  // chạy cả khi mất trung tâm / chưa đặt số ESP
     chipTemp();
     beaconTick();
 
@@ -480,6 +545,7 @@ void loop() {
             case MSG_CONFIG: if (p.h.from == HG_MASTER_ID) onConfig(p); break;
             case MSG_CMD: if (p.h.from == HG_MASTER_ID) onCmd(p); break;
             case MSG_NODECMD: if (p.h.from == HG_MASTER_ID) onNodeCmd(p); break;
+            case MSG_STAIRS_CFG: if (p.h.from == HG_MASTER_ID) onStairsCfg(p); break;
             case MSG_OTA_BEGIN: if (p.h.from == HG_MASTER_ID) onOtaBegin(p); break;
             case MSG_OTA_DATA: if (p.h.from == HG_MASTER_ID) onOtaData(p); break;
             case MSG_OTA_END: if (p.h.from == HG_MASTER_ID) onOtaEnd(); break;

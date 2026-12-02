@@ -28,6 +28,10 @@ enum MsgType : uint8_t {
     MSG_HEARTBEAT = 7,  // ESP phòng -> trung tâm: sức khỏe + trạng thái mọi kênh
     MSG_NODECMD = 8,    // trung tâm -> ESP phòng: khởi động lại, nháy đèn, xóa cấu hình
     MSG_LOG = 9,        // ESP phòng -> trung tâm: báo lỗi (hiện trong Nhật ký lỗi của app)
+    // ----- Đèn cầu thang (từ 0.4.0). Bản cũ không biết -> tự bỏ qua. -----
+    MSG_STAIRS_CFG = 10,  // trung tâm -> phòng: cài đặt cầu thang (độ sáng, hiệu ứng, ban đêm...)
+    MSG_STAIRS_INFO = 11, // phòng -> trung tâm: đang giữ cài đặt nào (mã CRC) + phần cứng có đủ không
+    MSG_EVENT = 12,       // phòng -> trung tâm: sự kiện (cảm biến thấy người đi lên / xuống)
     // ----- Cập nhật firmware qua mạng (OTA): trung tâm gửi file cho ESP phòng từng mẩu -----
     // ESP phòng bản cũ không biết các loại gói này -> tự bỏ qua (không hỏng gì).
     MSG_OTA_BEGIN = 20, // trung tâm -> phòng: chuẩn bị nhận file (dung lượng + mã SHA-256)
@@ -39,6 +43,8 @@ enum MsgType : uint8_t {
 
 enum Act : uint8_t { ACT_NONE = 0, ACT_SERVO = 1, ACT_RELAY = 2, ACT_STAIRS = 3 };
 static const uint8_t FLAG_RELAY_LOW = 0x01;   // relay kích mức THẤP (LOW = bật)
+static const uint8_t FLAG_STAIRS_PCA = 0x02;  // cầu thang: app chọn mạch PCA9685 (không có = MCP23017)
+// Cầu thang: Entry.on = số bậc, Entry.ch = 0.
 
 enum AckResult : uint8_t {
     ACK_OK = 0,
@@ -89,6 +95,31 @@ struct MsgHeartbeat {
 struct MsgNodeCmd { uint8_t cmd; uint8_t arg; };
 struct MsgLog { char text[180]; };
 
+// ----- Cầu thang -----
+enum StairsEffect : uint8_t { FX_FOLLOW = 0, FX_UP = 1, FX_DOWN = 2, FX_CENTER = 3, FX_ALL = 4, FX_BREATHE = 5 };
+struct StairsCfg {          // = STAIRS_DEFAULTS trong app/js/core/stairs.js (giờ tính bằng phút trong ngày)
+    uint8_t brightness;     // % khi bật
+    uint8_t effect;         // StairsEffect
+    uint16_t speed;         // ms giữa 2 bậc
+    uint8_t motion;         // tự bật khi có người
+    uint16_t holdSec;       // hết người bao lâu thì tắt
+    uint16_t timerMin;      // bật bằng tay tự tắt sau (0 = không)
+    uint8_t night;
+    uint16_t nightFrom, nightTo;
+    uint8_t nightLevel;
+    uint8_t nightGuide;
+    uint8_t ambient;
+    uint8_t ambientLevel;
+    uint16_t ambientUntil;
+    int16_t lat100, lon100; // toạ độ nhà x100 (tính giờ mặt trời lặn cho đèn nền)
+    int16_t tzMin;          // múi giờ (phút), VN = 420
+};
+struct MsgStairsCfg { uint8_t idx; StairsCfg c; uint32_t crc; };  // crc = CRC32 của c
+static const uint8_t SI_DRV_PCA = 0x01, SI_DRV_MCP = 0x02, SI_SENS_BOTTOM = 0x04, SI_SENS_TOP = 0x08;
+struct MsgStairsInfo { uint8_t idx; uint32_t cfgCrc; uint8_t hw; };  // hw = SI_*: mạch / cảm biến nào đang chạy
+enum EventKind : uint8_t { EV_MOTION = 1 };
+struct MsgEvent { uint8_t idx; uint8_t kind; uint8_t dir; };  // dir: 0 = đi lên, 1 = đi xuống
+
 // ----- OTA -----
 static const uint16_t HG_OTA_CHUNK = 200;   // byte dữ liệu mỗi gói
 enum OtaResult : uint8_t {
@@ -110,7 +141,11 @@ static_assert(sizeof(Table) <= HG_MAX_PAYLOAD, "Bảng kênh quá lớn cho 1 g�
 static_assert(sizeof(MsgLog) <= HG_MAX_PAYLOAD, "Gói log quá lớn");
 static_assert(sizeof(MsgOtaData) <= HG_MAX_PAYLOAD, "Mẩu OTA quá lớn");
 
+static_assert(sizeof(MsgStairsCfg) <= HG_MAX_PAYLOAD, "Gói cài đặt cầu thang quá lớn");
+
 /** CRC32 bảng kênh (chỉ tính các dòng đang dùng). */
 uint32_t tableCrc(const Table &t);
+/** CRC32 của 1 vùng nhớ bất kỳ (cài đặt cầu thang). */
+uint32_t crc32Of(const void *data, size_t len);
 
 }  // namespace hg

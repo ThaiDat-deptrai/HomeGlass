@@ -10,7 +10,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define HG_FW_VERSION "0.3.1"
+#define HG_FW_VERSION "0.4.0"
 
 // Cập nhật qua mạng: ESP trung tâm CHỈ tải firmware từ địa chỉ bắt đầu bằng chuỗi này,
 // và chỉ cài khi mã SHA-256 khớp với mã app gửi kèm (app đọc từ firmware/bin/manifest.json).
@@ -44,6 +44,27 @@ static const int8_t HG_CH_PINS[8] = {4, 5, 6, 7, 15, 16, 17, 18};
 
 #define HG_MAX_DEVICES 16      // tối đa thiết bị trên 1 ESP
 #define HG_PCA9685_ADDR 0x40
+
+// ----- Đèn cầu thang (ESP phòng có thiết bị "cầu thang" trong bảng kênh, xem docs/cau-thang.md) -----
+// Mỗi ESP: 1 cầu thang, tối đa 16 bậc, 1 mạch mở rộng: PCA9685 (0x40, chỉnh sáng) hoặc MCP23017 (0x20, bật/tắt).
+// Bậc 1 (dưới cùng) = cổng 0 (PCA9685 kênh 0 / MCP23017 GPA0), bậc 9 = cổng 8 (GPB0)...
+#define HG_MCP23017_ADDR 0x20
+#define HG_STAIRS_MAX_STEPS 16
+static const uint8_t HG_STAIRS_PCA_PRESCALE = 5;   // 25 MHz / (4096 * (5+1)) ≈ 1 kHz cho LED (servo là 50 Hz: đừng cắm chung 1 mạch)
+static const float HG_STAIRS_GAMMA = 2.2f;          // mắt người: sáng đều tay, mờ dần mượt
+static const uint16_t HG_STAIRS_FADE_MS = 280;      // mỗi bậc sáng/tắt dần trong bao lâu (giống app)
+// Giới hạn dòng điện: nguồn 12V 15A dùng chung cho 2 cầu thang -> mỗi ESP tối đa 7,5 A.
+// PCA9685: tự giảm đều độ sáng nếu vượt. MCP23017 (chỉ bật/tắt) KHÔNG giảm được -> chỉ báo log.
+static const uint16_t HG_STAIRS_STEP_MA = 1000;     // 1 bậc sáng 100% (LED 1 m) ăn bao nhiêu mA
+static const uint16_t HG_STAIRS_BUDGET_MA = 7500;   // tổng tối đa cho 1 ESP cầu thang
+static const uint8_t HG_STAIRS_MAX_PCT = 100;       // độ sáng tối đa cho phép (%)
+// Cảm biến khoảng cách VL53L0X (I2C chung với mạch mở rộng), mỗi đầu cầu thang 1 con.
+// Cùng địa chỉ gốc 0x29 -> dùng chân XSHUT bật lần lượt rồi đổi địa chỉ.
+#define HG_STAIRS_XSHUT_BOTTOM 4   // XSHUT cảm biến chân cầu thang (dưới)
+#define HG_STAIRS_XSHUT_TOP 3      // XSHUT cảm biến đầu cầu thang (trên)
+#define HG_VL53_ADDR_BOTTOM 0x30
+#define HG_VL53_ADDR_TOP 0x31
+static const uint32_t HG_STAIRS_I2C_HZ = 100000;    // dây I2C dài -> chạy chậm cho chắc
 
 // ----- Mốc thời gian (ms) -----
 static const uint32_t HG_BEACON_MS = 2000;        // trung tâm phát "tôi ở đây" + giờ chuẩn

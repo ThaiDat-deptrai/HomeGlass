@@ -75,6 +75,8 @@ struct NodeInfo {
     uint32_t hotWarnAt = 0;
     bool bootReported = true;
     bool tgOffAlerted = false;  // đã báo Telegram "mất kết nối" (để báo lại khi có lại)
+    uint8_t stairsHw = 0xFF;    // cầu thang: mạch / cảm biến nào đang chạy (SI_*), 0xFF = chưa biết
+    uint32_t stairsSentAt = 0;  // lần cuối gửi cài đặt cầu thang
 };
 static std::map<uint8_t, NodeInfo> nodes;
 
@@ -151,7 +153,8 @@ static void publishLog(uint8_t node, const String &msg, tg::Alert kind = tg::AL_
     JsonDocument d;
     d["msg"] = msg;
     publishJson(nodeTopic(node, "log"), d, false);
-    tg::alert(kind, msg.substring(0, 60), String(kind == tg::AL_HOT ? "🌡️ " : "⚠️ ") + nodeLabel(node) + ": " + msg);
+    const char *icon = kind == tg::AL_HOT ? "🌡️ " : kind == tg::AL_OTA ? "🆙 " : "⚠️ ";
+    tg::alert(kind, msg.substring(0, 60), String(icon) + nodeLabel(node) + ": " + msg);
 }
 
 static String nameOf(const String &key) {
@@ -248,10 +251,17 @@ static bool parseNodeConfig(const String &json, Table &t, std::vector<String> &k
         else continue;
         e.ch = d["ch"] | 0;
         if (e.act != ACT_STAIRS && (e.ch < 1 || e.ch > 16)) continue;
-        e.on = d["on"] | 0;      // mặc định giống app: BẬT 0°, TẮT 180°, nghỉ 90°
-        e.off = d["off"] | 180;
-        e.rest = d["rest"] | 90;
-        if ((d["lo"] | 0) != 0) e.flags |= FLAG_RELAY_LOW;
+        if (e.act == ACT_STAIRS) {
+            // Cầu thang: on = số bậc, cờ = loại mạch (app gửi {steps, drv})
+            e.ch = 0;
+            e.on = (uint8_t)constrain((int)(d["steps"] | 13), 1, 32);
+            if (!strcmp(d["drv"] | "", "pca9685")) e.flags |= FLAG_STAIRS_PCA;
+        } else {
+            e.on = d["on"] | 0;      // mặc định giống app: BẬT 0°, TẮT 180°, nghỉ 90°
+            e.off = d["off"] | 180;
+            e.rest = d["rest"] | 90;
+            if ((d["lo"] | 0) != 0) e.flags |= FLAG_RELAY_LOW;
+        }
         const char *k = d["k"] | "";
         if (!*k) continue;
         t.e[t.n++] = e;
@@ -410,6 +420,86 @@ static void onLocalDone(uint8_t idx, bool on, uint32_t) {
     NodeInfo &n = nodes[HG_MASTER_ID];
     if (idx < n.keys.size()) publishState(n.keys[idx], on);
     statesSaveAt = millis() + 3000;  // lưu trạng thái sau 3 giây (gộp nhiều lần bấm)
+}
+
+// =============================================================
+// Đèn cầu thang: chuyển cài đặt (hg/dev/<key>/attrs) xuống ESP cầu thang
+// =============================================================
+static uint16_t hhmm(const char *s, uint16_t def) {
+    int h, m;
+    if (!s || sscanf(s, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return def;
+    return (uint16_t)(h * 60 + m);
+}
+
+/** Cài đặt từ app (JSON) -> gói nhị phân. Thiếu mục nào dùng mặc định giống STAIRS_DEFAULTS của app. */
+static bool buildStairsCfg(const String &key, MsgStairsCfg &m) {
+    auto r = routes.find(key);
+    auto a = attrs.find(key);
+    if (r == routes.end() || a == attrs.end() || r->second.node == HG_MASTER_ID) return false;
+    const NodeInfo &n = nodes[r->second.node];
+    if (!n.hasTable || r->second.idx >= n.table.n || n.table.e[r->second.idx].act != ACT_STAIRS) return false;
+    JsonDocument d;
+    if (deserializeJson(d, a->second) || !d.is<JsonObject>()) return false;
+    m = {};
+    m.idx = r->second.idx;
+    StairsCfg &c = m.c;
+    const char *fx = d["effect"] | "follow";
+    const char *const FX[] = {"follow", "up", "down", "center", "all", "breathe"};
+    for (uint8_t i = 0; i < 6; i++) if (!strcmp(fx, FX[i])) c.effect = i;
+    c.brightness = constrain((int)(d["brightness"] | 80), 0, 100);
+    c.speed = constrain((int)(d["speed"] | 90), 10, 2000);
+    c.motion = (d["motion"] | true) ? 1 : 0;
+    c.holdSec = constrain((int)(d["holdSec"] | 30), 5, 3600);
+    c.timerMin = constrain((int)(d["timerMin"] | 0), 0, 1440);
+    c.night = (d["night"] | true) ? 1 : 0;
+    c.nightFrom = hhmm(d["nightFrom"] | "22:00", 22 * 60);
+    c.nightTo = hhmm(d["nightTo"] | "06:00", 6 * 60);
+    c.nightLevel = constrain((int)(d["nightLevel"] | 15), 0, 100);
+    c.nightGuide = (d["nightGuide"] | true) ? 1 : 0;
+    c.ambient = (d["ambient"] | false) ? 1 : 0;
+    c.ambientLevel = constrain((int)(d["ambientLevel"] | 8), 0, 100);
+    c.ambientUntil = hhmm(d["ambientUntil"] | "23:00", 23 * 60);
+    c.lat100 = (int16_t)lroundf(schedules.lat() * 100);
+    c.lon100 = (int16_t)lroundf(schedules.lon() * 100);
+    c.tzMin = (int16_t)schedules.tzMin();
+    m.crc = crc32Of(&m.c, sizeof(m.c));
+    return true;
+}
+
+static void sendStairsCfg(const String &key) {
+    MsgStairsCfg m;
+    if (!linkOk || !buildStairsCfg(key, m)) return;
+    NodeInfo &n = nodes[routes[key].node];
+    if (!n.hasMac) return;
+    net.send(n.mac, MSG_STAIRS_CFG, routes[key].node, &m, sizeof(m));
+    n.stairsSentAt = millis();
+}
+
+/** ESP cầu thang báo đang giữ cài đặt nào + phần cứng có đủ không. */
+static void onStairsInfo(uint8_t id, NodeInfo &n, const MsgStairsInfo &si) {
+    if (!n.hasTable || si.idx >= n.keys.size()) return;
+    const String &key = n.keys[si.idx];
+    if (si.hw != n.stairsHw) {
+        uint8_t old = n.stairsHw;
+        n.stairsHw = si.hw;
+        bool known = old != 0xFF;
+        if (!(si.hw & (SI_DRV_PCA | SI_DRV_MCP)) && (!known || (old & (SI_DRV_PCA | SI_DRV_MCP))))
+            publishLog(id, "Cầu thang: không thấy mạch PCA9685 / MCP23017 (kiểm tra dây SDA/SCL, nguồn 3V3)");
+        if (!(si.hw & SI_SENS_BOTTOM) && (!known || (old & SI_SENS_BOTTOM)))
+            publishLog(id, "Cầu thang: cảm biến DƯỚI (VL53L0X) không chạy - vẫn bật/tắt bằng app được");
+        if (!(si.hw & SI_SENS_TOP) && (!known || (old & SI_SENS_TOP)))
+            publishLog(id, "Cầu thang: cảm biến TRÊN (VL53L0X) không chạy - vẫn bật/tắt bằng app được");
+    }
+    MsgStairsCfg m;
+    if (buildStairsCfg(key, m) && m.crc != si.cfgCrc && millis() - n.stairsSentAt > 2000) sendStairsCfg(key);
+}
+
+static void onDeviceEvent(NodeInfo &n, const MsgEvent &ev) {
+    if (!n.hasTable || ev.idx >= n.keys.size() || ev.kind != EV_MOTION) return;
+    JsonDocument d;
+    d["kind"] = "motion";
+    d["dir"] = ev.dir ? "down" : "up";
+    publishJson(String(DEV) + n.keys[ev.idx] + "/event", d, false);
 }
 
 // =============================================================
@@ -887,6 +977,22 @@ static void handlePacket(const Packet &p) {
             publishLog(id, text);
             break;
         }
+        case MSG_STAIRS_INFO: {
+            if (p.h.len < sizeof(MsgStairsInfo)) break;
+            MsgStairsInfo si;
+            memcpy(&si, p.data, sizeof(si));
+            markSeen(id);
+            onStairsInfo(id, n, si);
+            break;
+        }
+        case MSG_EVENT: {
+            if (p.h.len < sizeof(MsgEvent)) break;
+            MsgEvent ev;
+            memcpy(&ev, p.data, sizeof(ev));
+            markSeen(id);
+            onDeviceEvent(n, ev);
+            break;
+        }
         case MSG_OTA_ACK: {
             if (p.h.len < sizeof(MsgOtaAck)) break;
             MsgOtaAck a;
@@ -1207,7 +1313,7 @@ static void handleAttrsPatch(const String &key, const uint8_t *payload, unsigned
     serializeJson(cur, s);
     attrs[key] = s;
     publishRaw(String(DEV) + key + "/attrs", s, true);
-    // Bước sau (firmware cầu thang): chuyển cài đặt này xuống ESP cầu thang
+    sendStairsCfg(key);  // cầu thang: chuyển ngay xuống ESP (ESP báo lại CRC; lệch thì gửi lại)
 }
 
 static void reboot() {
