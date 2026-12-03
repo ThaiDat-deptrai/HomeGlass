@@ -155,7 +155,10 @@ public class MainActivity extends Activity {
         }
         WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredDisplayModeId = best.getModeId();
+        lp.preferredRefreshRate = best.getRefreshRate();
         getWindow().setAttributes(lp);
+        // Android 15+: báo hệ thống khung web cần nhịp vẽ cao khi đang chuyển động (đứng yên thì không vẽ, không tốn)
+        if (Build.VERSION.SDK_INT >= 35) web.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
     }
 
     private static boolean isOurs(Uri u) {
@@ -209,12 +212,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        web.resumeTimers();
         web.onResume();
     }
 
+    /**
+     * Thu app xuống nền: dừng hẳn JavaScript + bộ hẹn giờ -> không tốn CPU / pin.
+     * Kết nối tới nhà tự rớt sau ít phút và app tự nối lại ngay khi mở lên (vài giây).
+     * Cảnh báo lúc tắt app vẫn có qua Telegram / đảo IslandDrop.
+     */
     @Override
     protected void onPause() {
         web.onPause();
+        web.pauseTimers();
         super.onPause();
     }
 
