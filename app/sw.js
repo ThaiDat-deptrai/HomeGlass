@@ -47,6 +47,9 @@ self.addEventListener('fetch', e => {
     const req = e.request;
     if (req.method !== 'GET') return;
     const url = new URL(req.url);
+    // Yêu cầu tự gắn "?t=<giờ>" để luôn lấy bản mới (vd danh sách firmware): để trình duyệt tự lo,
+    // không lưu - nếu lưu thì mỗi lần 1 địa chỉ khác nhau, bộ nhớ đệm phình mãi.
+    if (url.searchParams.has('t')) return;
     if (url.origin === self.location.origin) {
         if (req.mode === 'navigate') e.respondWith(networkFirst(new Request(url.href, { cache: 'no-cache' }), true));
         else if (url.searchParams.has('v') && !DEV) e.respondWith(cacheFirst(req));
