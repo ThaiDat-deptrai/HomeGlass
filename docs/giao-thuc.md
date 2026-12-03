@@ -46,6 +46,7 @@ Có người gạt **công tắc tường** bằng tay: servo **không tự bi�
 | `hg/node/<số>/cmd` | app | không | `{"v":1,"cmd":"identify"}`: `identify` (nháy đèn 10 giây để tìm ESP), `reboot`, `resync` (gửi lại trạng thái) |
 | `hg/node/<số>/ota` | app | **không** (chỉ chạy 1 lần) | cập nhật firmware: `{"v":1,"url":"https://thaidat-deptrai.github.io/HomeGlass/firmware/bin/node-0.2.0.bin","sha256":"<64 hex>","size":767248,"ver":"0.2.0"}` |
 | `hg/node/<số>/update` | ESP trung tâm | không | tiến độ cập nhật: `{"v":1,"stage":"download\|send\|reboot\|done\|error","pct":40,"msg":"..."}` |
+| `hg/notify` | ESP trung tâm | không | thông báo cho "đảo" (IslandDrop Android, Atoll Windows): `{"v":1,"id":"9f3a12c4","level":"info\|warn\|alarm","cat":"offline","title":"ESP 2","text":"...","ts":1764730000}`. Chi tiết: `docs/thong-bao-dao.md` |
 | `hg/node/0/tgcmd` | app | **không** | bot Telegram: `{"v":1,"cmd":"token","token":"..."}` / `pair` / `unpair` / `test` / `remove` / `{"cmd":"alerts","alerts":15,"lh":3}` |
 | `hg/node/0/tg` | ESP trung tâm | **có** | tình trạng bot: `{"v":1,"on":true,"bot":"@ten_bot","ok":true,"chats":1,"pair":"4821","alerts":15,"lh":0,"err":"..."}` (**không bao giờ** có mã bot) |
 

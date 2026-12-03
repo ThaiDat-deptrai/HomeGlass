@@ -148,6 +148,29 @@ static void publishJson(const String &topic, JsonDocument &doc, bool retained) {
 
 static String nodeLabel(uint8_t id) { return id == HG_MASTER_ID ? String("ESP trung tâm") : "ESP " + String(id); }
 
+// ----- Thông báo cho "đảo" (IslandDrop trên Android, Atoll trên Windows) -----
+// Kênh hg/notify, KHÔNG giữ lại: máy nào đang nghe thì hiện ngay (xem docs/thong-bao-dao.md).
+// level: "info" (hiện nhỏ) | "warn" (hiện lâu hơn) | "alarm" (đè lên nhạc / hẹn giờ + rung).
+// cat: loại để đảo chọn biểu tượng: offline, online, hot, error, ota, light, motion, door...
+// Cùng key không lặp lại trong 10 phút (giống Telegram), để đảo không bị dội tin.
+static std::map<String, uint32_t> notifyAt;
+
+static void notify(const char *level, const char *cat, const String &key, const String &title, const String &text) {
+    uint32_t now = millis();
+    auto it = notifyAt.find(key);
+    if (it != notifyAt.end() && now - it->second < 600000) return;
+    notifyAt[key] = now;
+    if (notifyAt.size() > 64) notifyAt.clear();  // giới hạn bộ nhớ
+    JsonDocument d;
+    d["id"] = String(esp_random(), HEX);  // để đảo bỏ tin trùng (gửi lại do mạng)
+    d["level"] = level;
+    d["cat"] = cat;
+    d["title"] = title;
+    d["text"] = text;
+    if (net.now()) d["ts"] = net.now();
+    publishJson("hg/notify", d, false);
+}
+
 static void publishLog(uint8_t node, const String &msg, tg::Alert kind = tg::AL_ERROR) {
     Serial.printf("[log] ESP %u: %s\n", node, msg.c_str());
     JsonDocument d;
@@ -155,6 +178,8 @@ static void publishLog(uint8_t node, const String &msg, tg::Alert kind = tg::AL_
     publishJson(nodeTopic(node, "log"), d, false);
     const char *icon = kind == tg::AL_HOT ? "🌡️ " : kind == tg::AL_OTA ? "🆙 " : "⚠️ ";
     tg::alert(kind, msg.substring(0, 60), String(icon) + nodeLabel(node) + ": " + msg);
+    notify(kind == tg::AL_OTA ? "info" : "warn", kind == tg::AL_HOT ? "hot" : kind == tg::AL_OTA ? "ota" : "error",
+           msg.substring(0, 60), nodeLabel(node), msg);
 }
 
 static String nameOf(const String &key) {
@@ -525,6 +550,7 @@ static void markSeen(uint8_t id) {
         if (n.tgOffAlerted) {
             n.tgOffAlerted = false;
             tg::alert(tg::AL_OFFLINE, "on" + String(id), "✅ " + nodeLabel(id) + " đã kết nối lại");
+            notify("info", "online", "on" + String(id), nodeLabel(id), "Đã kết nối lại");
         }
     }
 }
@@ -600,8 +626,13 @@ static void publishOta(uint8_t node, const char *stage, int pct, const String &m
     if (msg.length()) d["msg"] = msg;
     publishJson(nodeTopic(node, "update"), d, false);
     Serial.printf("[ota] ESP %u: %s %d%% %s\n", node, stage, pct, msg.c_str());
-    if (!strcmp(stage, "done")) tg::alert(tg::AL_OTA, "ota" + String(node), "🆙 " + nodeLabel(node) + ": " + msg);
-    else if (!strcmp(stage, "error")) tg::alert(tg::AL_OTA, "otaerr" + String(node), "❌ Cập nhật " + nodeLabel(node) + " lỗi: " + msg);
+    if (!strcmp(stage, "done")) {
+        tg::alert(tg::AL_OTA, "ota" + String(node), "🆙 " + nodeLabel(node) + ": " + msg);
+        notify("info", "ota", "ota" + String(node), nodeLabel(node), msg);
+    } else if (!strcmp(stage, "error")) {
+        tg::alert(tg::AL_OTA, "otaerr" + String(node), "❌ Cập nhật " + nodeLabel(node) + " lỗi: " + msg);
+        notify("warn", "ota", "otaerr" + String(node), "Cập nhật " + nodeLabel(node) + " lỗi", msg);
+    }
 }
 
 static bool parseSha(const char *hex, uint8_t out[32]) {
@@ -1020,6 +1051,7 @@ static void nodesLoop() {
         if (!n.online && n.hasMac && !n.tgOffAlerted && millis() - n.lastSeen > 120000 && !(job.stage != OTA_IDLE && job.node == id)) {
             n.tgOffAlerted = true;
             tg::alert(tg::AL_OFFLINE, "off" + String(id), "📴 " + nodeLabel(id) + " mất kết nối hơn 2 phút (mất điện? quá xa trung tâm?)");
+            notify("warn", "offline", "off" + String(id), nodeLabel(id), "Mất kết nối hơn 2 phút");
         }
         if (n.online && n.hasTable && n.hasHb && n.hb.cfgRev != n.table.rev && millis() - n.cfgSentAt > CONFIG_RETRY_MS) sendConfig(id);
     }
@@ -1268,6 +1300,7 @@ static void telegramLoop() {
                 if (now - kv.second < (uint32_t)h * 3600000UL) continue;
                 String mk = "{\"inline_keyboard\":[[{\"text\":\"⚫ Tắt luôn\",\"callback_data\":\"" + ("t:" + kv.first).substring(0, 64) + "\"}]]}";
                 tg::alert(tg::AL_LIGHTS, "lh" + kv.first, "💡 " + nameOf(kv.first) + " đã bật hơn " + String(h) + " giờ. Quên tắt?", mk);
+                notify("info", "light", "lh" + kv.first, nameOf(kv.first), "Đã bật hơn " + String(h) + " giờ. Quên tắt?");
             }
         }
         if (WiFi.status() == WL_CONNECTED && !mqtt.connected()) {
