@@ -64,6 +64,26 @@ Người dùng đã chốt: báo động **được đè** lên mọi thứ; c�
 
 Thử lại bằng MQTTX: đăng nhập `island` → nghe `hg/notify` được; gửi tin lên bất kỳ kênh nào phải bị từ chối.
 
+### Tài khoản ĐIỀU KHIỂN cho đảo (IslandDrop 1.8: bật tắt đèn trong bảng đảo)
+Tách riêng với `island` (chỉ đọc). Gợi ý tên: **`island-ctl`**, mật khẩu riêng.
+- Đảo nghe: `hg/notify`, `hg/node/+/config` (lấy `k`, `n`; bỏ `a:"stairs"`), `hg/dev/+/+/state`.
+- Đảo gửi **chỉ** `hg/dev/<k>/set` `{"v":1,"on":true|false}` khi người dùng chạm; đổi màu khi có `state`, quá 4 giây không có thì báo "Không phản hồi" (đúng quy tắc vàng ở `giao-thuc.md`).
+
+Luật EMQX (tab **Username**, 1 dòng `island-ctl`, nhiều hàng). Máy chủ mặc định "cho phép hết", và thứ tự giữa các luật cùng tên không chắc chắn, nên **chỉ dùng luật CHẶN, không chồng lên chủ đề được phép**:
+
+| Topic | Action | Permission | Chặn gì |
+|---|---|---|---|
+| `hg/node/#` | Publish | Deny | gửi bảng kênh, lệnh khởi động lại / xóa cấu hình, cập nhật firmware, cài bot |
+| `hg/home/#` | Publish | Deny | sửa cấu hình nhà, kịch bản, lịch hẹn |
+| `hg/notify` | Publish | Deny | giả thông báo |
+| `hg/dev/+/+/cfg` | Publish | Deny | đổi cài đặt thiết bị (cầu thang) |
+| `hg/dev/+/+/state` | Publish | Deny | giả trạng thái đèn |
+| `hg/dev/+/+/attrs` | Publish | Deny | giả cài đặt thiết bị |
+| `hg/dev/+/+/event` | Publish | Deny | giả sự kiện cảm biến |
+| `hg/node/+/tgcmd` | Subscribe | Deny | đọc mã bot Telegram |
+
+Còn lại đúng 1 việc được gửi: `hg/dev/+/+/set` (bật / tắt). Mất điện thoại: vào EMQX xóa / đổi mật khẩu `island-ctl` là xong, tài khoản khác không ảnh hưởng.
+
 ### ESP trung tâm gửi khi nào (firmware 0.4.1)
 Cùng những lúc bot Telegram nhắn (cùng chống lặp 10 phút / loại):
 | Sự kiện | level | cat |
