@@ -487,6 +487,20 @@
 /* ---------- "Tấm" chuyển trang kiểu iOS (xem ui/transition.js) ----------
    Mỗi trang nằm trên 1 tấm toàn màn hình có nền giống nền app,
    nên trang trên che được trang dưới như các lớp giấy chồng nhau. */
+.stage-host {
+    position: fixed;
+    inset: 0;
+    z-index: 41;
+}
+
+/* Máy tính: chỉ trượt trong vùng nội dung, không chạy dưới menu trái
+   (menu = 20px lề + 240px; nội dung bắt đầu từ 300px) */
+@media (min-width: 1024px) {
+    .stage-host {
+        clip-path: inset(0 0 0 280px);
+    }
+}
+
 .bg.stage {
     z-index: 41;
     overflow: hidden;
@@ -500,12 +514,11 @@
 }
 
 /* Lớp tối phủ lên trang bên dưới */
-.stage::after {
-    content: '';
+.stage__shade {
     position: absolute;
     inset: 0;
     background: #000;
-    opacity: var(--dim, 0);
+    opacity: 0;
     pointer-events: none;
 }
 

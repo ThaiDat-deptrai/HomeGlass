@@ -14,7 +14,7 @@
 const PARALLAX = 0.3; // trang dưới chỉ dịch 30% quãng đường
 const DIM = 0.3;      // trang dưới tối tối đa 30%
 
-function makeStage(view, scrollY) {
+function makeStage(host, view, scrollY) {
     const bg = document.getElementById('bg');
     const stage = document.createElement('div');
     stage.className = `${bg.className} stage`;
@@ -25,10 +25,15 @@ function makeStage(view, scrollY) {
     inner.className = 'app stage__app';
     inner.style.transform = `translateY(${-scrollY}px)`;
     inner.appendChild(view);
-    stage.appendChild(inner);
-    document.body.appendChild(stage);
+    // Lớp tối phủ lên trang bên dưới: phần tử riêng, đổi opacity trực tiếp.
+    // (KHÔNG dùng biến CSS: biến CSS lan xuống mọi phần tử con -> mỗi khung hình
+    //  trình duyệt phải tính lại kiểu cho cả trang, đó là nguyên nhân giật.)
+    const shade = document.createElement('div');
+    shade.className = 'stage__shade';
+    stage.append(inner, shade);
+    host.appendChild(stage);
     view.classList.add('is-moving'); // tạm tắt kính mờ cho nhẹ
-    return stage;
+    return { stage, shade };
 }
 
 /**
@@ -37,8 +42,15 @@ function makeStage(view, scrollY) {
  */
 export function beginTransition(fromView, toView, dir) {
     const scrollY = window.scrollY;
-    const fromStage = makeStage(fromView, scrollY);
-    const toStage = makeStage(toView, 0);
+    // Khung chứa 2 tấm. Máy tính: cắt bỏ phần dưới menu trái để trang không trượt
+    // qua bên dưới lớp kính mờ của menu (làm mờ lại vùng lớn mỗi khung hình rất nặng).
+    const host = document.createElement('div');
+    host.className = 'stage-host';
+    document.body.appendChild(host);
+    const from = makeStage(host, fromView, scrollY);
+    const to = makeStage(host, toView, 0);
+    const fromStage = from.stage;
+    const toStage = to.stage;
     (dir > 0 ? toStage : fromStage).classList.add('stage--top');
     (dir > 0 ? fromStage : toStage).classList.add('stage--under');
     const W = window.innerWidth;
@@ -48,11 +60,11 @@ export function beginTransition(fromView, toView, dir) {
         if (dir > 0) {
             toStage.style.transform = `translate3d(${W * (1 - q)}px, 0, 0)`;
             fromStage.style.transform = `translate3d(${-PARALLAX * W * q}px, 0, 0)`;
-            fromStage.style.setProperty('--dim', String(DIM * q));
+            from.shade.style.opacity = String(DIM * q);
         } else {
             fromStage.style.transform = `translate3d(${W * q}px, 0, 0)`;
             toStage.style.transform = `translate3d(${-PARALLAX * W * (1 - q)}px, 0, 0)`;
-            toStage.style.setProperty('--dim', String(DIM * (1 - q)));
+            to.shade.style.opacity = String(DIM * (1 - q));
         }
     }
     set(0);
@@ -64,8 +76,7 @@ export function beginTransition(fromView, toView, dir) {
         done() {
             fromView.classList.remove('is-moving');
             toView.classList.remove('is-moving');
-            fromStage.remove();
-            toStage.remove();
+            host.remove();
         }
     };
 }
