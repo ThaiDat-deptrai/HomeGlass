@@ -22,7 +22,7 @@ export function showLogin(root, { createDemo }) {
                 <form class="card login__card" autocomplete="on" novalidate>
                     <div class="login__logo"><i class="fa-solid fa-house-signal"></i></div>
                     <h1>HomeGlass</h1>
-                    <p class="login__sub">Đăng nhập bằng tài khoản MQTT (HiveMQ) mà chủ nhà cấp cho bạn.</p>
+                    <p class="login__sub">Đăng nhập bằng tài khoản MQTT (EMQX) mà chủ nhà cấp cho bạn.</p>
 
                     <label class="field"><span>Tài khoản</span>
                         <input type="text" id="lUser" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required />
