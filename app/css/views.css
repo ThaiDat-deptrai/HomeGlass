@@ -206,6 +206,76 @@
     border-color: var(--accent);
 }
 
+/* ----- Mục "Tất cả": nút hay dùng + mỗi phòng 1 thẻ gọn ----- */
+.favs > .section-title {
+    margin-top: var(--s-4);
+}
+
+.mini-rooms {
+    display: grid;
+    gap: var(--s-3);
+}
+
+.room.room--mini {
+    margin: 0;
+    padding: 12px 12px 14px;
+    border-radius: var(--r-xl);
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(var(--blur)) saturate(140%);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
+    box-shadow: var(--shadow);
+}
+
+.room--mini .room__head {
+    margin-bottom: 10px;
+}
+
+.minis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* Nút nhỏ dạng viên thuốc: icon + tên, bật thì sáng màu như ô to */
+.minis .tile.tile--mini {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 0;
+    max-width: 100%;
+    padding: 5px 14px 5px 5px;
+    border-radius: var(--r-pill);
+    background: var(--glass-2);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.minis .tile--mini .tile__icon {
+    flex: 0 0 auto;
+    width: 30px;
+    height: 30px;
+    margin: 0;
+    font-size: 13px;
+}
+
+.minis .tile--mini .tile__name {
+    margin: 0;
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.minis .tile--mini .tile__status {
+    display: none;
+}
+
+.minis .tile.tile--mini.is-on {
+    box-shadow: 0 6px 18px var(--glow);
+}
+
 .empty a {
     color: var(--accent);
     font-weight: 600;
@@ -2250,7 +2320,22 @@ html.is-login .app {
     }
 
     .floor-bar .segmented {
-        width: 360px;
+        width: 460px;
+    }
+
+    /* Mục "Tất cả": nút hay dùng 1 hàng, thẻ phòng gọn xếp nhiều cột */
+    .favs .tiles {
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    }
+
+    .mini-rooms {
+        grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+        gap: 20px;
+        align-items: start;
+    }
+
+    .room.room--mini {
+        padding: 16px;
     }
 
     /* Phòng thành thẻ, xếp nhiều cột kiểu "tường gạch" */

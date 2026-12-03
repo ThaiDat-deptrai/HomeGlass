@@ -5,8 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#e7eefc" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="HomeGlass" />
+    <meta name="application-name" content="HomeGlass" />
     <title>HomeGlass</title>
+    <!-- Thêm vào màn hình chính (Android/iPhone): tên + icon của app -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232c6bff'/%3E%3Cpath d='M32 14 12 31h6v19h10V38h8v12h10V31h6z' fill='white'/%3E%3C/svg%3E" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -23,7 +28,7 @@
         Thêm file JS mới thì nhớ thêm tên vào danh sách JS_FILES bên dưới.
     -->
     <script>
-        var HG_VERSION = '0.13.1';
+        var HG_VERSION = '0.14.0';
         var JS_FILES = [
             'main.js',
             'core/config.js', 'core/homeData.js', 'core/store.js', 'core/settings.js',
@@ -79,5 +84,27 @@
 
     <!-- Nạp qua import (không dùng src) để đi đúng bản đồ phiên bản ở trên -->
     <script type="module">import './js/main.js';</script>
+
+    <!--
+        Service worker (sw.js): mất mạng vẫn mở được app.
+        Trang chính luôn lấy bản mới khi có mạng, nên tăng HG_VERSION là đủ, không cần sửa sw.js.
+        Gửi danh sách file của phiên bản này để sw.js lưu sẵn (và xóa file bản cũ).
+    -->
+    <script>
+        if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register('sw.js').then(function () {
+                    return navigator.serviceWorker.ready;
+                }).then(function (reg) {
+                    var v = '?v=' + HG_VERSION;
+                    var urls = ['./', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+                    ['tokens', 'base', 'components', 'views'].forEach(function (n) { urls.push('css/' + n + '.css' + v); });
+                    JS_FILES.forEach(function (f) { urls.push('js/' + f + v); });
+                    [].forEach.call(document.querySelectorAll('link[rel="stylesheet"][href^="https:"]'), function (l) { urls.push(l.href); });
+                    if (reg.active) reg.active.postMessage({ type: 'precache', version: HG_VERSION, urls: urls });
+                }).catch(function () { /* trình duyệt không cho: app vẫn chạy bình thường khi có mạng */ });
+            });
+        }
+    </script>
 </body>
 </html>
