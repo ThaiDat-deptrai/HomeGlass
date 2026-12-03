@@ -21,3 +21,11 @@ build/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ===== App Android (android/) =====
+android/local.properties
+android/.gradle/
+android/app/build/
+*.jks
+*.keystore
+keystore.properties

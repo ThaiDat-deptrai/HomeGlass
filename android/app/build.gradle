@@ -1,0 +1,60 @@
+// =============================================================
+// HomeGlass cho Android: khung mở app web HomeGlass toàn màn hình.
+// Giao diện + tính năng lấy từ GitHub Pages -> sửa web là app tự có bản mới,
+// chỉ cần cài APK mới khi đổi chính phần Android này.
+// Build: android\build-apk.ps1 (ký bằng khóa riêng, KHÔNG nằm trong git).
+// =============================================================
+plugins {
+    id 'com.android.application'
+}
+
+// Khóa ký APK: file keystore.properties ở thư mục sao lưu (ngoài git). Thiếu thì build bản chưa ký.
+def keyFile = new File(rootDir, '../../HomeGlass-SaoLuu/khoa-app/keystore.properties')
+def keyProps = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { keyProps.load(it) }
+
+android {
+    namespace 'vn.homeglass'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'vn.homeglass'
+        minSdk 29
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile new File(keyFile.parentFile, keyProps['storeFile'])
+                storePassword keyProps['storePassword']
+                keyAlias keyProps['keyAlias']
+                keyPassword keyProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keyFile.exists()) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // App chỉ là 1 khung WebView nhỏ: bỏ bước lint lúc build bản phát hành (cần tải thêm công cụ, chậm)
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

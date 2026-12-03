@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Biểu tượng thích ứng: dùng icon "maskable" của app web, thu nhỏ 9% mỗi cạnh cho khỏi bị cắt -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_bg" />
+    <foreground>
+        <inset android:drawable="@drawable/ic_launcher_fg" android:inset="9%" />
+    </foreground>
+</adaptive-icon>

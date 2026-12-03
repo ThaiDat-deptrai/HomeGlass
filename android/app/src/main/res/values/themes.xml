@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Nền tối giống app web (manifest.webmanifest: #0a0f20) để mở app không bị chớp trắng -->
+    <color name="hg_bg">#0a0f20</color>
+    <color name="ic_bg">#5b8af4</color>
+
+    <style name="Theme.HomeGlass" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/hg_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
