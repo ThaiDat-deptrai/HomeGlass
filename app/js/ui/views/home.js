@@ -2,7 +2,8 @@
 // MÀN HÌNH NHÀ - tổng quan, kịch bản nhanh, tầng -> phòng -> thiết bị
 // -------------------------------------------------------------
 // Các tầng nằm cạnh nhau như trang sách: vuốt ngang hoặc bấm
-// "Tầng 1 | Tầng 2" để lật. Trên máy tính, phòng xếp thành thẻ nhiều cột.
+// "Tất cả | Tầng 1 | Tầng 2" để lật. Trên máy tính, phòng xếp thành thẻ nhiều cột.
+// Mục "Tất cả": các nút hay bật tắt nhất + mỗi phòng 1 thẻ gọn.
 // =============================================================
 
 import { html, render, $, $$ } from '../dom.js';
@@ -13,8 +14,32 @@ import { onSwipe, decide, rubber, decideStep, dragFollow, isPhone, EDGE_BACK } f
 import { isLight } from '../../core/config.js';
 import { mountStairs } from './stairs.js';
 
-const FLOOR_KEY = 'hg.ui.floor';
+const FLOOR_KEY = 'hg.ui.floorTab'; // số thứ tự mục đang xem (0 = "Tất cả")
 const PAGE_GAP = 32; // khớp với .pager__track { gap }
+
+// ---------- Mục "Tất cả": nút hay bật tắt nhất (đếm số lần bấm, lưu trên máy này) ----------
+const USAGE_KEY = 'hg.ui.usage';
+const FAV_COUNT = 6;
+
+function loadUsage() {
+    try { return JSON.parse(localStorage.getItem(USAGE_KEY)) || {}; } catch { return {}; }
+}
+
+function countUse(key) {
+    const usage = loadUsage();
+    usage[key] = (usage[key] || 0) + 1;
+    try { localStorage.setItem(USAGE_KEY, JSON.stringify(usage)); } catch { /* chế độ ẩn danh: bỏ qua */ }
+}
+
+/** Bấm nhiều nhất lên đầu; bằng nhau (hoặc chưa bấm lần nào) thì theo thứ tự trong nhà. */
+function favorites(devices) {
+    const usage = loadUsage();
+    return devices
+        .map((d, i) => ({ d, i, n: usage[d.key] || 0 }))
+        .sort((a, b) => b.n - a.n || a.i - b.i)
+        .slice(0, FAV_COUNT)
+        .map(x => x.d);
+}
 
 const STATUS_TEXT = {
     demo: 'Bản demo',
@@ -56,16 +81,44 @@ function roomHtml(room) {
                 ${room.devices.length ? html`<button class="btn-pill room__all"></button>` : ''}
             </header>
             ${room.devices.length
-                ? html`<div class="tiles">
-                    ${room.devices.map(d => html`
-                        <button class="tile" data-key="${d.key}" data-type="${d.type}">
-                            <span class="tile__icon"><i class="fa-solid ${deviceIcon(d)}"></i></span>
-                            <span class="tile__name">${d.name}</span>
-                            <span class="tile__status"></span>
-                        </button>`)}
-                  </div>`
+                ? html`<div class="tiles">${room.devices.map(d => tileHtml(d))}</div>`
                 : html`<a class="room__empty" href="#/manage"><i class="fa-solid fa-plus"></i>Thêm thiết bị cho phòng này</a>`}
         </section>`;
+}
+
+function tileHtml(d, mini = false) {
+    return html`
+        <button class="tile ${mini ? 'tile--mini' : ''}" data-key="${d.key}" data-type="${d.type}">
+            <span class="tile__icon"><i class="fa-solid ${deviceIcon(d)}"></i></span>
+            <span class="tile__name">${d.name}</span>
+            <span class="tile__status"></span>
+        </button>`;
+}
+
+/** Trang "Tất cả": nút hay dùng ở trên, bên dưới mỗi phòng 1 thẻ gọn với nút nhỏ. */
+function allPageHtml(home) {
+    const rooms = [...home.rooms.values()].filter(r => r.devices.length);
+    if (!rooms.length) return html`<div class="card empty"><i class="fa-solid fa-lightbulb"></i>Nhà chưa có thiết bị nào.<br><a href="#/manage">Thêm thiết bị</a></div>`;
+    return html`
+        <section class="favs">
+            <h2 class="section-title">Hay dùng</h2>
+            <div class="tiles">${favorites(home.allDevices).map(d => tileHtml(d))}</div>
+        </section>
+        <h2 class="section-title">Từng phòng</h2>
+        <div class="mini-rooms">
+            ${rooms.map(r => html`
+                <section class="room room--mini" data-room="${r.id}">
+                    <header class="room__head">
+                        <span class="room__icon"><i class="fa-solid ${roomIcon(r)}"></i></span>
+                        <div class="room__title">
+                            <h2>${r.name}</h2>
+                            <span class="room__meta" data-floor="${r.floor.name}"></span>
+                        </div>
+                        <button class="btn-pill room__all"></button>
+                    </header>
+                    <div class="minis">${r.devices.map(d => tileHtml(d, true))}</div>
+                </section>`)}
+        </div>`;
 }
 
 /** Nội dung 1 trang: tầng thường -> danh sách phòng; khu cầu thang -> bảng điều khiển riêng. */
@@ -82,7 +135,9 @@ export function mount(root, ctx) {
     const lights = home.allDevices.filter(isLight);
     const others = home.allDevices.filter(d => !isLight(d));
     const floors = home.floors;
-    let floorIndex = clamp(Number(sessionStorage.getItem(FLOOR_KEY)) || 0, 0, floors.length - 1);
+    // Mục 0 = "Tất cả", sau đó là từng tầng
+    const tabs = ['Tất cả', ...floors.map(f => f.name)];
+    let floorIndex = clamp(Number(sessionStorage.getItem(FLOOR_KEY)) || 0, 0, tabs.length - 1);
 
     render(root, html`
         <header class="home-head">
@@ -110,17 +165,18 @@ export function mount(root, ctx) {
             </section>
         </div>
 
-        <div class="floor-bar" ${floors.length < 2 ? 'hidden' : ''}>
-            <div class="segmented segmented--block" id="floors" role="tablist" style="--n:${floors.length}; --i:${floorIndex}">
+        <div class="floor-bar">
+            <div class="segmented segmented--block" id="floors" role="tablist" style="--n:${tabs.length}; --i:${floorIndex}">
                 <span class="segmented__thumb"></span>
-                ${floors.map((f, i) => html`<button role="tab" data-index="${i}">${f.name}</button>`)}
+                ${tabs.map((name, i) => html`<button role="tab" data-index="${i}">${name}</button>`)}
             </div>
         </div>
 
         <div class="pager" id="pager">
             <div class="pager__track" id="track">
+                <div class="pager__page" data-index="0" role="tabpanel" aria-label="Tất cả">${allPageHtml(home)}</div>
                 ${floors.map((f, i) => html`
-                    <div class="pager__page" data-index="${i}" role="tabpanel" aria-label="${f.name}">${pageHtml(f)}</div>`)}
+                    <div class="pager__page" data-index="${i + 1}" role="tabpanel" aria-label="${f.name}">${pageHtml(f)}</div>`)}
             </div>
         </div>
     `);
@@ -161,31 +217,37 @@ export function mount(root, ctx) {
             </button>`)}`);
     }
 
+    /** 1 thiết bị có thể hiện ở nhiều chỗ (trang tầng + trang "Tất cả"): vẽ hết. */
     function drawTile(key) {
-        const tile = track.querySelector(`.tile[data-key="${CSS.escape(key)}"]`);
-        if (!tile) return;
+        const tiles = $$(`.tile[data-key="${CSS.escape(key)}"]`, track);
         const state = store.get(key);
-        tile.classList.toggle('is-on', state.on === true);
-        tile.classList.toggle('is-pending', state.pending);
-        tile.classList.toggle('is-unknown', state.on === null && !state.pending);
-        tile.setAttribute('aria-pressed', String(state.on === true));
-        tile.querySelector('.tile__status').textContent = statusLabel(state);
-        if (lastOn.has(key) && lastOn.get(key) !== state.on && state.on !== null) {
-            pop(tile.querySelector('.tile__icon'));
-            if (state.on) bloom(tile);
-        }
+        const changed = lastOn.has(key) && lastOn.get(key) !== state.on && state.on !== null;
+        tiles.forEach(tile => {
+            tile.classList.toggle('is-on', state.on === true);
+            tile.classList.toggle('is-pending', state.pending);
+            tile.classList.toggle('is-unknown', state.on === null && !state.pending);
+            tile.setAttribute('aria-pressed', String(state.on === true));
+            tile.querySelector('.tile__status').textContent = statusLabel(state);
+            if (changed) {
+                pop(tile.querySelector('.tile__icon'));
+                if (state.on) bloom(tile);
+            }
+        });
         lastOn.set(key, state.on);
     }
 
     function drawRoomMeta(room) {
-        const el = track.querySelector(`.room[data-room="${CSS.escape(room.id)}"]`);
-        if (!el) return;
         const n = store.countOn(room.devices);
-        el.querySelector('.room__meta').textContent = !room.devices.length
+        const text = !room.devices.length
             ? 'Chưa có thiết bị'
             : n ? `${n}/${room.devices.length} đang bật` : 'Đang tắt';
-        const allBtn = el.querySelector('.room__all');
-        if (allBtn) allBtn.textContent = n ? 'Tắt hết' : 'Bật hết';
+        $$(`.room[data-room="${CSS.escape(room.id)}"]`, track).forEach(el => {
+            const meta = el.querySelector('.room__meta');
+            // Thẻ gọn ở trang "Tất cả" ghi thêm tên tầng
+            meta.textContent = meta.dataset.floor ? `${meta.dataset.floor} · ${text}` : text;
+            const allBtn = el.querySelector('.room__all');
+            if (allBtn) allBtn.textContent = n ? 'Tắt hết' : 'Bật hết';
+        });
     }
 
     // ---------- Lật trang tầng ----------
@@ -216,7 +278,7 @@ export function mount(root, ctx) {
     }
 
     function drawFloorTabs(progress = floorIndex) {
-        seg.style.setProperty('--i', clamp(progress, 0, floors.length - 1));
+        seg.style.setProperty('--i', clamp(progress, 0, tabs.length - 1));
         $$('button', seg).forEach((b, i) => b.setAttribute('aria-selected', String(i === floorIndex)));
     }
 
@@ -242,7 +304,7 @@ export function mount(root, ctx) {
         if (!dir) return;
         showFloor(index);
         stretch($('.segmented__thumb', seg), dir);
-        riseIn($$('.room, .stairs, .card', pages[index]), { from: 90 });
+        riseIn($$('.favs, .room, .stairs, .card', pages[index]), { from: 90 });
     }
 
     // ---------- ĐIỆN THOẠI: vuốt ở BẤT KỲ đâu trên màn hình Nhà = đổi đúng 1 tầng ----------
@@ -260,9 +322,9 @@ export function mount(root, ctx) {
         page.style.transform = '';
         page.style.opacity = '';
         const target = floorIndex + step;
-        if (step && target >= 0 && target < floors.length) {
+        if (step && target >= 0 && target < tabs.length) {
             tap(settings);
-            placeTrack(d);        // nối tiếp đúng chỗ ngón tay đang để...
+            placeTrack(d);       // nối tiếp đúng chỗ ngón tay đang để...
             void track.offsetWidth;
             goFloor(target);      // ...rồi lò xo sang tầng mới
             page.animate([{ opacity: fromOpacity }, { opacity: 1 }], { duration: 300 });
@@ -276,7 +338,7 @@ export function mount(root, ctx) {
 
     onSwipe(root, {
         start(dx, x0) {
-            if (!isPhone() || floors.length < 2 || x0 < EDGE_BACK) return false;
+            if (!isPhone() || tabs.length < 2 || x0 < EDGE_BACK) return false;
             settle();
             dragPage = pages[floorIndex];
             pager.classList.add('is-moving');
@@ -286,7 +348,7 @@ export function mount(root, ctx) {
             if (!dragPage) return;
             const w = pager.clientWidth || window.innerWidth;
             const target = floorIndex + (dx < 0 ? 1 : -1);
-            const ok = target >= 0 && target < floors.length;
+            const ok = target >= 0 && target < tabs.length;
             const d = ok ? dragFollow(dx, w) : rubber(dx, w) * 0.22;
             dragPage.style.transform = `translateX(${d}px)`;
             dragPage.style.opacity = String(1 - Math.min(Math.abs(d) / w, 1) * 0.4);
@@ -300,7 +362,7 @@ export function mount(root, ctx) {
         start(dx) {
             if (isPhone()) return false; // điện thoại: để bộ vuốt ở trên lo
             const target = floorIndex + (dx < 0 ? 1 : -1);
-            if (target < 0 || target >= floors.length) return false; // ở mép: nhường cho vuốt đổi tab
+            if (target < 0 || target >= tabs.length) return false; // ở mép: nhường cho vuốt đổi tab
             clearTimeout(settleTimer);
             pages[target].classList.add('is-peek');
             pager.classList.add('is-moving');
@@ -310,7 +372,7 @@ export function mount(root, ctx) {
         move(dx) {
             const w = pageWidth();
             const target = floorIndex + (dx < 0 ? 1 : -1);
-            const ok = target >= 0 && target < floors.length;
+            const ok = target >= 0 && target < tabs.length;
             if (ok) pages[target].classList.add('is-peek');
             const x = ok ? dx : rubber(dx, w) * 0.4;
             placeTrack(x);
@@ -320,7 +382,7 @@ export function mount(root, ctx) {
             seg.classList.remove('is-dragging');
             const step = decide(dx, velocity, pageWidth());
             const target = floorIndex + step;
-            if (step && target >= 0 && target < floors.length) {
+            if (step && target >= 0 && target < tabs.length) {
                 tap(settings);
                 showFloor(target);
             } else {
@@ -338,6 +400,7 @@ export function mount(root, ctx) {
         const tile = e.target.closest('.tile');
         if (tile) {
             tap(settings);
+            countUse(tile.dataset.key);
             store.toggle(tile.dataset.key);
             return;
         }
@@ -394,7 +457,7 @@ export function mount(root, ctx) {
     drawHero();
     showFloor(floorIndex, false);
     // Điện thoại: mở màn hình Nhà thì các khối nổi lên lần lượt
-    riseIn([$('#hero', root), $('.quick', root), ...$$('.room, .stairs', pages[floorIndex])], { from: 60 });
+    riseIn([$('#hero', root), $('.quick', root), ...$$('.favs, .room, .stairs', pages[floorIndex])], { from: 60 });
 
     return () => {
         offStore();
