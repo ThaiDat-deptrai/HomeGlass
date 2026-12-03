@@ -227,6 +227,8 @@
     padding: 2px 16px 6px;
     scrollbar-width: none;
     scroll-snap-type: x proximity;
+    /* Chừa lề 16px khi "hít" nút đầu tiên: thiếu dòng này trình duyệt kéo nút đầu sát mép trái */
+    scroll-padding-inline: 16px;
 }
 
 .chips::-webkit-scrollbar {

@@ -9,7 +9,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.view.Display;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -68,6 +70,7 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         fitSystemBars(root);
+        preferFastestRefresh();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -135,6 +138,24 @@ public class MainActivity extends Activity {
             // Nền tối -> chữ / biểu tượng thanh trạng thái màu sáng
             c.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         }
+    }
+
+    /**
+     * Xin tần số quét cao nhất màn hình hỗ trợ (vd 120 Hz) khi đang mở app: cuộn, vuốt mượt hơn.
+     * Chỉ áp dụng lúc app đang hiện; thoát app là máy tự về chế độ tiết kiệm pin như cũ.
+     */
+    @SuppressWarnings("deprecation")
+    private void preferFastestRefresh() {
+        Display d = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+        if (d == null) return;
+        Display.Mode cur = d.getMode(), best = cur;
+        for (Display.Mode m : d.getSupportedModes()) {
+            if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                    && m.getRefreshRate() > best.getRefreshRate()) best = m;
+        }
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredDisplayModeId = best.getModeId();
+        getWindow().setAttributes(lp);
     }
 
     private static boolean isOurs(Uri u) {
