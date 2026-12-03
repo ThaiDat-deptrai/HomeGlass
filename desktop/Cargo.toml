@@ -1,6 +1,6 @@
 [package]
 name = "homeglass"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "HomeGlass cho Windows: khung cửa sổ mở app web HomeGlass (giống bản Android)"
 publish = false

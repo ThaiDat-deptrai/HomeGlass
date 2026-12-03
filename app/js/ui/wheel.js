@@ -1,72 +1,68 @@
 // =============================================================
 // WHEEL - lăn chuột trên các thanh chọn để đổi lựa chọn (máy tính)
 // -------------------------------------------------------------
-// Rê chuột lên thanh "Tầng 1 | Cầu thang | Tầng 2", thanh "1 giờ | 6 giờ | 24 giờ",
+// Rê chuột lên thanh "Tầng 1 | Cầu thang | Tầng 2", thanh "Tự động | Sáng | Tối",
 // các thanh chọn dạng viên thuốc khác, hoặc menu bên trái -> lăn chuột:
-//   lăn xuống / sang phải = mục kế tiếp, lăn lên / sang trái = mục trước.
-// Dùng lại đúng cú "bấm" của mục đó nên mọi hiệu ứng đều chạy như khi bấm tay.
+//   lăn xuống / sang phải = đi tới, lăn lên / sang trái = đi lùi.
 //
-// Mỗi CÚ LĂN chỉ đi 1 mục (lăn nhanh nhiều nấc không nhảy qua nhiều mục):
-//   - Đã đổi 1 mục thì các nấc lăn tiếp theo bị bỏ qua cho tới khi
-//     ngừng lăn một chút (QUIET_MS) -> lần lăn sau mới đi tiếp.
-//   - Cứ lăn liên tục không ngừng: chờ hiệu ứng chuyển xong (HOLD_MS) mới đi
-//     thêm 1 mục -> đi chậm rãi từng mục, nhìn kịp.
+// Lăn TRƠN như cuộn trang: viên chọn trượt liền mạch theo bánh xe
+// (1 nấc ≈ 1 mục, lăn mạnh thì vụt qua nhiều mục, không khựng ở mục giữa).
+// Ngừng lăn một chút (SETTLE_MS) -> dừng ở mục gần nhất và "bấm" mục đó 1 lần
+// (dùng lại đúng cú bấm nên mọi hiệu ứng chạy như khi bấm tay; chuyển trang chỉ 1 lần).
 // =============================================================
 
-const STEP_DELTA = 50;  // lăn bao nhiêu thì đổi 1 mục (1 nấc bánh xe chuột thường ~100)
-const QUIET_MS = 200;   // ngừng lăn lâu chừng này = cú lăn mới
-const MIN_GAP_MS = { tab: 420, seg: 260 }; // 2 lần đổi cách nhau ít nhất (kể cả lăn từng nấc nhanh)
-const HOLD_MS = { tab: 750, seg: 480 };    // lăn liên tục: chờ chừng này mới đi thêm 1 mục
+const PX_PER_ITEM = 100; // lăn bao nhiêu thì đi 1 mục (1 nấc bánh xe chuột thường = 100)
+const SETTLE_MS = 200;   // ngừng lăn lâu chừng này thì chốt mục
+
+/** Vị trí mục đang chọn. Menu trái: theo địa chỉ trang (đổi ngay khi bấm). */
+function currentIndex(bar, items, kind) {
+    if (kind === 'tab') {
+        const hash = location.hash || '#/';
+        const i = items.findIndex(el => el.getAttribute('href') === hash);
+        if (i >= 0) return i;
+    }
+    // màn hình con (vd Quản lý thiết bị): theo mục cha đang sáng
+    return items.findIndex(el => el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current') === 'page');
+}
 
 export function enableWheelSwitch() {
-    let acc = 0;
-    let lastTarget = null;
-    let lastEvent = 0;
-    let lastFire = -Infinity;
-    let locked = false; // đã đổi 1 mục trong cú lăn này
+    let s = null; // cú lăn đang diễn ra: { bar, items, from, pos, timer }
+
+    function settle() {
+        const { bar, items, from, pos } = s;
+        s = null;
+        bar.classList.remove('is-wheeling');
+        const el = items[Math.round(pos)];
+        if (el && el !== items[from] && !el.disabled) el.click();
+        else bar.style.setProperty('--i', String(from)); // không đổi: viên chọn về chỗ cũ
+    }
 
     window.addEventListener('wheel', e => {
         const bar = e.target.closest('.segmented, .tabbar__links');
         if (!bar || e.ctrlKey) return; // ctrl + lăn = phóng to trang, để nguyên
         e.preventDefault(); // đang ở trên thanh chọn: lăn để đổi mục, không cuộn trang
 
-        const now = performance.now();
-        if (bar !== lastTarget || now - lastEvent > QUIET_MS) {
-            acc = 0;
-            locked = false;
-            lastTarget = bar;
+        if (s && s.bar !== bar) {
+            clearTimeout(s.timer);
+            settle();
         }
-        lastEvent = now;
-
-        const kind = bar.classList.contains('tabbar__links') ? 'tab' : 'seg';
-        if (now - lastFire < MIN_GAP_MS[kind]) return;
-        if (locked) {
-            if (now - lastFire < HOLD_MS[kind]) return;
-            locked = false;
-            acc = 0;
+        if (!s) {
+            const kind = bar.classList.contains('tabbar__links') ? 'tab' : 'seg';
+            const items = kind === 'tab' ? [...bar.querySelectorAll('a')] : [...bar.querySelectorAll('button')];
+            const from = currentIndex(bar, items, kind);
+            if (from < 0 || items.length < 2) return;
+            s = { bar, items, from, pos: from, timer: 0 };
+            bar.classList.add('is-wheeling');
         }
 
         // Một số chuột / trình duyệt báo theo "dòng" thay vì pixel
         const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
-        acc += (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * unit;
-        if (Math.abs(acc) < STEP_DELTA) return;
+        const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * unit;
+        s.pos = Math.max(0, Math.min(s.items.length - 1, s.pos + d / PX_PER_ITEM));
+        bar.style.setProperty('--i', String(s.pos)); // viên chọn trượt theo (CSS lo cho mượt)
 
-        const dir = Math.sign(acc);
-        acc = 0;
-        locked = true;
-        lastFire = now;
-
-        const items = kind === 'tab'
-            ? [...bar.querySelectorAll('a')]
-            : [...bar.querySelectorAll('button:not([disabled])')];
-        // Menu trái: lấy mục hiện tại theo địa chỉ trang (đổi ngay khi bấm), vì dấu "đang chọn"
-        // chỉ chuyển sau khi hiệu ứng chuyển trang chạy xong
-        const hash = location.hash || '#/';
-        const selected = items.findIndex(el => el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-current') === 'page');
-        const byHash = kind === 'tab' ? items.findIndex(el => el.getAttribute('href') === hash) : -1;
-        const current = byHash >= 0 ? byHash : selected; // màn hình con (vd Quản lý): theo mục cha
-        const next = items[Math.max(0, Math.min(items.length - 1, current + dir))];
-        if (next && next !== items[current]) next.click();
+        clearTimeout(s.timer);
+        s.timer = setTimeout(settle, SETTLE_MS);
     }, { passive: false });
 }
 

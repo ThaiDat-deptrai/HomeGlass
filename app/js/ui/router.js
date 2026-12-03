@@ -105,11 +105,12 @@ export function createRouter({ root, tabbar, routes, tabs, ctx }) {
     // ---------- Chuyển trang có hiệu ứng ----------
 
     /** Tạo trang mới trên "tấm" chuyển cảnh. dir: +1 đi tới, -1 quay lại. */
-    function startMove(path, dir) {
+    /** swipe = true: đang vuốt bằng tay -> viên chọn trên thanh tab bám theo ngón tay. */
+    function startMove(path, dir, swipe = false) {
         const view = newView();
         const t = beginTransition(current.view, view, dir);
         const cleanup = safeMount(path, view, true);
-        moving = { t, path, view, cleanup, dir, anim: null, p: 0 };
+        moving = { t, path, view, cleanup, dir, anim: null, p: 0, swipe };
         return moving;
     }
 
@@ -118,7 +119,8 @@ export function createRouter({ root, tabbar, routes, tabs, ctx }) {
         moving.t.set(p);
         const from = tabIndex(current.path);
         const to = tabIndex(moving.path);
-        if (from !== to) {
+        // Bấm / lăn chuột: viên chọn đã tự trượt tới mục mới (CSS), không kéo lại từ mục cũ
+        if (moving.swipe && from !== to) {
             tabbar.classList.add('is-dragging');
             links.style.setProperty('--i', from + (to - from) * Math.max(0, Math.min(1, p)));
         }
@@ -173,6 +175,7 @@ export function createRouter({ root, tabbar, routes, tabs, ctx }) {
         const dir = direction(current.path, path);
         if (!dir || reducedMotion()) return mountDirect(path);
         startMove(path, dir);
+        paintTabbar(path); // viên chọn trượt ngay tới mục mới, song song với trang
         settle(true, 0);
     }
 
@@ -202,7 +205,7 @@ export function createRouter({ root, tabbar, routes, tabs, ctx }) {
                 return true;
             }
             edgeDrag = false;
-            startMove(target, direction(current.path, target));
+            startMove(target, direction(current.path, target), true);
             return true;
         },
         move(dx) {

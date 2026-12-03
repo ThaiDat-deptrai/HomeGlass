@@ -589,6 +589,13 @@
     transition: none;
 }
 
+/* Đang lăn chuột trên thanh (ui/wheel.js): viên chọn trượt nhanh, êm, không nảy,
+   mỗi nấc lăn nối liền nấc trước -> chạy liền mạch qua nhiều mục */
+.tabbar__links.is-wheeling .tabbar__pill,
+.segmented.is-wheeling .segmented__thumb {
+    transition: transform 0.22s cubic-bezier(0.25, 0.8, 0.3, 1);
+}
+
 .tabbar__links a {
     position: relative;
     display: flex;
