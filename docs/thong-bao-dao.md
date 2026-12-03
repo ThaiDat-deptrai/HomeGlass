@@ -16,7 +16,7 @@ Quy tắc an toàn chung: **không bao giờ** đưa mật khẩu MQTT hay mã G
 ### Kết nối
 | Mục | Giá trị |
 |---|---|
-| Máy chủ | `ice11186.ala.asia-southeast1.emqxsl.com` (EMQX Cloud Serverless) |
+| Máy chủ | Người dùng **tự nhập trong cài đặt app** (nhà hiện dùng `ice11186.ala.asia-southeast1.emqxsl.com`, EMQX Cloud Serverless). App đảo **không ghi cứng** địa chỉ trong mã nguồn công khai |
 | Cổng | **8883** (MQTT qua TLS). Chứng chỉ máy chủ thuộc DigiCert Global Root G2: Android và Windows tin sẵn, không cần nhúng chứng chỉ |
 | Tài khoản | **`island`**, mật khẩu do người dùng đặt trên EMQX và tự nhập vào app. Tài khoản này **chỉ đọc** (xem "Phân quyền" dưới) |
 | Client ID | `island-android-<6 ký tự ngẫu nhiên>` / `island-win-<6 ký tự ngẫu nhiên>` (không chứa tên hay thông tin cá nhân) |
