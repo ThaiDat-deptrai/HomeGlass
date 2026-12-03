@@ -28,7 +28,7 @@
         Thêm file JS mới thì nhớ thêm tên vào danh sách JS_FILES bên dưới.
     -->
     <script>
-        var HG_VERSION = '0.14.4';
+        var HG_VERSION = '0.15.0';
         var JS_FILES = [
             'main.js',
             'core/config.js', 'core/homeData.js', 'core/store.js', 'core/settings.js',
@@ -107,6 +107,40 @@
                 }).catch(function () { /* trình duyệt không cho: app vẫn chạy bình thường khi có mạng */ });
             });
         }
+    </script>
+
+    <!--
+        Tự lên bản mới (web, app Android, app Windows): khi mở lại app / quay lại tab,
+        hoặc để yên trên màn hình hơn 10 phút, mà web đã có HG_VERSION khác -> tải lại trang.
+        Không tải lại khi đang gõ chữ hay đang mở bảng chỉnh sửa. Kiểm tra tối đa 5 phút / lần.
+    -->
+    <script>
+        (function () {
+            if (location.protocol === 'file:' || !window.fetch) return;
+            var lastCheck = Date.now();
+            var lastInput = Date.now();
+            function busy() {
+                var a = document.activeElement;
+                var sheets = document.getElementById('sheet-root');
+                return (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || (sheets && sheets.childElementCount > 0);
+            }
+            function check() {
+                if (document.hidden || Date.now() - lastCheck < 5 * 60 * 1000) return;
+                lastCheck = Date.now();
+                fetch('./index.html?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+                    return r.ok ? r.text() : '';
+                }).then(function (html) {
+                    var m = /var HG_VERSION = '([^']+)'/.exec(html);
+                    if (m && m[1] !== HG_VERSION && !busy()) location.reload();
+                }).catch(function () { /* mất mạng: thử lại lần sau */ });
+            }
+            ['pointerdown', 'keydown', 'wheel'].forEach(function (e) {
+                window.addEventListener(e, function () { lastInput = Date.now(); }, { passive: true, capture: true });
+            });
+            document.addEventListener('visibilitychange', check);
+            window.addEventListener('focus', check);
+            setInterval(function () { if (Date.now() - lastInput > 10 * 60 * 1000) check(); }, 30 * 60 * 1000);
+        })();
     </script>
 </body>
 </html>

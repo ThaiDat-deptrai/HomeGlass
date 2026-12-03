@@ -1,0 +1,2 @@
+﻿# Thư mục build của Rust (tạo lại bằng cargo build)
+/target/

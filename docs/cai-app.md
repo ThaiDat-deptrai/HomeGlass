@@ -21,6 +21,12 @@ Có khi Chrome tự hiện thông báo "Cài đặt HomeGlass" ở cuối màn h
 4. Kéo xuống, chọn **"Thêm vào MH chính"** (Add to Home Screen).
 5. Bấm **Thêm** ở góc trên bên phải.
 
+## 🪟 Máy tính Windows: app riêng (khuyên dùng)
+
+Tải **https://thaidat-deptrai.github.io/HomeGlass/desktop/bin/HomeGlass.exe** rồi mở lên. App tự cài, tự mở khi bật máy, thu xuống khay khi bấm ✕, hiện **thông báo Windows** khi nhà có cảnh báo, và tự cập nhật. Chi tiết: [desktop/README.md](../desktop/README.md).
+
+Windows có thể báo "đã bảo vệ PC của bạn" (app chưa có chữ ký số). Bấm **Thông tin thêm → Vẫn chạy**.
+
 ## 💻 Máy tính (Chrome / Edge)
 
 Vào địa chỉ app, bấm biểu tượng **cài đặt** (màn hình có mũi tên ⬇️) ở cuối thanh địa chỉ, rồi chọn **Cài đặt**.

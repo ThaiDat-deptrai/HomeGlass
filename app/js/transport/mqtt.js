@@ -221,16 +221,20 @@ export function createMqttTransport(auth) {
         }
     }
 
+    // App Windows (window.HGDesktop) nghe thêm kênh cảnh báo để hiện thông báo Windows.
+    // Tổng vẫn 6 kênh, dưới giới hạn 10 của máy chủ miễn phí.
+    const SUBSCRIPTIONS = window.HGDesktop ? [...APP_SUBSCRIPTIONS, topics.notify] : APP_SUBSCRIPTIONS;
+
     function subscribeAll() {
         const c = client;
-        let left = APP_SUBSCRIPTIONS.length;
+        let left = SUBSCRIPTIONS.length;
         const done = () => {
             if (--left > 0 || client !== c) return;
             // Tin "giữ lại" về ngay sau khi đăng ký: chờ chút cho về hết rồi mới báo "sẵn sàng"
             clearTimeout(settleTimer);
             settleTimer = setTimeout(() => readyListeners.forEach(fn => safe(fn, 'Đồng bộ')), DOCS_SETTLE_MS);
         };
-        APP_SUBSCRIPTIONS.forEach(filter => {
+        SUBSCRIPTIONS.forEach(filter => {
             try {
                 c.subscribe(filter, {
                     qos: 1,
@@ -295,6 +299,21 @@ export function createMqttTransport(auth) {
         }
     }
 
+    // ---------- Cảnh báo -> thông báo Windows (chỉ trong app Windows) ----------
+    const seenNotify = [];
+    function desktopNotify(data) {
+        if (!window.HGDesktop) return;
+        const id = String(data.id ?? '');
+        if (id) {
+            if (seenNotify.includes(id)) return; // tin gửi lặp do mạng
+            seenNotify.push(id);
+            if (seenNotify.length > 20) seenNotify.shift();
+        }
+        const ts = Number(data.ts);
+        if (ts > 1e9 && Date.now() / 1000 - ts > 600) return; // tin cũ hơn 10 phút
+        window.HGDesktop.notify({ level: data.level, title: data.title, text: data.text });
+    }
+
     // ---------- Nhận tin ----------
     function onMessage(topic, payload, retained) {
         const t = parseTopic(topic);
@@ -344,6 +363,11 @@ export function createMqttTransport(auth) {
                 handlers.onNodeStatus?.(t.id, { ota: { ...ota, at: Date.now() } });
                 if (ota.stage === 'error') logError(`Cập nhật ESP ${t.id}`, ota.msg || 'lỗi');
             }
+            return;
+        }
+
+        if (t.kind === 'notify') {
+            if (!retained && data) desktopNotify(data);
             return;
         }
 

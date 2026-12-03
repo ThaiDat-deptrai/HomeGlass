@@ -38,7 +38,11 @@ export const topics = {
     telegram: `${ROOT}/node/0/tg`,                    // trung tâm -> app: tình trạng bot (giữ lại, KHÔNG có mã bot)
 
     // ----- Dữ liệu chung của cả nhà (giữ lại, đồng bộ giữa các điện thoại) -----
-    doc: name => `${ROOT}/home/${name}`               // config | scenes | schedules
+    doc: name => `${ROOT}/home/${name}`,              // config | scenes | schedules
+
+    // ----- Cảnh báo tức thì (trung tâm gửi, KHÔNG giữ lại) - xem docs/thong-bao-dao.md -----
+    // Chỉ app Windows nghe kênh này (để hiện thông báo Windows), web / Android không cần.
+    notify: `${ROOT}/notify`
 };
 
 /** Các kênh app cần nghe. */
@@ -68,6 +72,7 @@ export function parseTopic(topic) {
     if (p[1] === 'dev' && p.length === 5) return { kind: 'dev', key: `${p[2]}/${p[3]}`, what: p[4] };
     if (p[1] === 'node' && p.length === 4 && /^\d+$/.test(p[2])) return { kind: 'node', id: Number(p[2]), what: p[3] };
     if (p[1] === 'home' && p.length === 3) return { kind: 'home', name: p[2] };
+    if (p[1] === 'notify' && p.length === 2) return { kind: 'notify' };
     return null;
 }
 
