@@ -28,7 +28,7 @@
         Thêm file JS mới thì nhớ thêm tên vào danh sách JS_FILES bên dưới.
     -->
     <script>
-        var HG_VERSION = '0.14.1';
+        var HG_VERSION = '0.14.2';
         var JS_FILES = [
             'main.js',
             'core/config.js', 'core/homeData.js', 'core/store.js', 'core/settings.js',
@@ -56,6 +56,8 @@
             if (s.theme === 'light' || s.theme === 'dark') document.documentElement.dataset.theme = s.theme;
             if (s.accent) document.documentElement.style.setProperty('--accent', s.accent);
         } catch (e) {}
+        // App Android (khung WebView): bật "chế độ nhẹ" - bỏ hiệu ứng kính mờ cho đỡ giật (xem base.css)
+        if (/HomeGlassApp\//.test(navigator.userAgent)) document.documentElement.classList.add('hg-lite');
     </script>
 </head>
 <body>

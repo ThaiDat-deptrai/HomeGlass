@@ -143,3 +143,14 @@ select {
         transition-duration: 0.01ms !important;
     }
 }
+
+/* ---------- Chế độ nhẹ (app Android, html.hg-lite) ----------
+   Làm mờ phần nền phía sau mỗi thẻ (backdrop-filter) là việc nặng nhất: ~40 chỗ, vẽ lại mỗi
+   khung hình khi cuộn -> trong WebView Android chỉ còn ~15 hình/giây. Bỏ đi: nền app là màu
+   loang nên gần như không thấy khác, cuộn mượt hẳn. */
+html.hg-lite *,
+html.hg-lite *::before,
+html.hg-lite *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
