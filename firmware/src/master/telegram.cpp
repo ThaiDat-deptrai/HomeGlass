@@ -146,6 +146,23 @@ static void task(void *) {
             }
             String resp;
             int code = call(http, client, tok, o.method.c_str(), o.body, resp);
+            if (code == 400 && o.method == "sendMessage" && o.body.indexOf("\"parse_mode\"") >= 0) {
+                // Telegram không đọc được định dạng (lỡ có ký tự lạ): gửi lại dạng chữ thường, không mất tin
+                JsonDocument d;
+                if (!deserializeJson(d, o.body)) {
+                    String plain = d["text"] | "";
+                    const char *tags[] = {"<b>", "</b>", "<i>", "</i>"};
+                    for (const char *tag : tags) plain.replace(tag, "");
+                    plain.replace("&lt;", "<");
+                    plain.replace("&gt;", ">");
+                    plain.replace("&amp;", "&");
+                    d.remove("parse_mode");
+                    d["text"] = plain;
+                    String body;
+                    serializeJson(d, body);
+                    code = call(http, client, tok, "sendMessage", body, resp);
+                }
+            }
             if (code != 200 && o.method == "sendMessage") {
                 // Lỗi mạng: gửi lại sau (để đầu hàng đợi); lỗi khác (vd người dùng chặn bot): bỏ
                 if (code < 0) {
@@ -346,6 +363,7 @@ void send(int64_t chat, const String &text, const String &markup) {
         JsonDocument d;
         d["chat_id"] = id;
         d["text"] = text;
+        d["parse_mode"] = "HTML";  // <b>đậm</b>, <i>nghiêng</i>; chữ người dùng đặt đã được "thoát" ở main.cpp
         d["disable_web_page_preview"] = true;
         if (markup.length()) d["reply_markup"] = serialized(markup);
         String body;

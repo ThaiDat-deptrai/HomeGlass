@@ -30,6 +30,15 @@ Bật / tắt từng loại trong app:
 
 Cùng 1 cảnh báo không lặp lại trong 10 phút.
 
+### Cách tin trình bày (từ firmware 0.4.2)
+- Dòng đầu **in đậm** kèm biểu tượng theo loại (📴 mất kết nối, ✅ có lại, 🌡️ nóng, ⚠️ lỗi, 🆙 cập nhật, 💡 đèn). Sau này có cảm biến: 🚪 cửa, 🔔 chuông, 🚨 báo động.
+- Ghi rõ **ESP nào ở phòng nào** (vd "ESP 2 (Phòng ngủ 2)", lấy từ tên thiết bị trong app) và **giờ** nhà.
+- Nhiều ESP mất kết nối / có lại trong vòng 20 giây (vd mất điện cả nhà) → **gộp thành 1 tin**.
+- Nhắc đèn bật lâu có 2 nút: **Tắt luôn** (tắt hẳn) và **Để nguyên** (thôi nhắc đèn đó tới lần tắt sau).
+- Tin lỡ có ký tự làm Telegram không đọc được định dạng: tự gửi lại dạng chữ thường, không mất tin.
+
+Thông báo tương tự cũng được gửi lên "đảo" (IslandDrop Android, Atoll Windows) qua kênh `hg/notify`: xem `docs/thong-bao-dao.md`.
+
 ## An toàn
 
 - Mã bot chỉ nằm trong flash ESP trung tâm. App không lưu, máy chủ MQTT không giữ lại, không có trong file cập nhật công khai.

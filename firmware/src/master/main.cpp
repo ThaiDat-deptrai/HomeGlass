@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <set>
 #include <vector>
 
 #include "ca_cert.h"
@@ -86,10 +87,29 @@ static std::map<String, bool> published;     // trạng thái đã báo app (tr�
 static std::map<String, String> attrs;       // cài đặt thiết bị (cầu thang) đang có trên máy chủ
 static std::map<String, String> devName;     // key -> tên hiển thị (cho bot Telegram)
 static std::map<String, uint32_t> onSince;   // key -> lúc bắt đầu bật (nhắc "đèn bật quá lâu")
+static std::set<String> lightsKeep;          // đèn người dùng bấm "Để nguyên": thôi nhắc tới khi tắt
 
 // Lệnh bật/tắt gửi từ Telegram: chờ ESP báo XONG thật mới trả lời "đã bật"
 struct TgWait { int64_t chat; bool want; uint32_t at; };
 static std::map<String, TgWait> tgWait;
+
+// Gộp tin "mất kết nối" / "có lại" của nhiều ESP xảy ra gần nhau thành 1 tin
+// (vd mất điện cả nhà: 1 tin "3 ESP mất kết nối" thay vì 3 tin). Gửi sau 20 giây kể từ tin đầu.
+struct LinkBatch { std::vector<uint8_t> ids; uint32_t at = 0; };
+static LinkBatch offBatch, onBatch;
+
+static void batchAdd(LinkBatch &b, uint8_t id) {
+    if (b.ids.empty()) b.at = millis();
+    if (std::find(b.ids.begin(), b.ids.end(), id) == b.ids.end()) b.ids.push_back(id);
+}
+
+/** Bỏ id khỏi đợt đang chờ gửi. true = có trong đó (tin chưa kịp gửi). */
+static bool batchRemove(LinkBatch &b, uint8_t id) {
+    auto it = std::find(b.ids.begin(), b.ids.end(), id);
+    if (it == b.ids.end()) return false;
+    b.ids.erase(it);
+    return true;
+}
 
 struct Pending {
     uint32_t id;
@@ -148,6 +168,57 @@ static void publishJson(const String &topic, JsonDocument &doc, bool retained) {
 
 static String nodeLabel(uint8_t id) { return id == HG_MASTER_ID ? String("ESP trung tâm") : "ESP " + String(id); }
 
+// ----- Trình bày tin Telegram (parse_mode HTML: <b>đậm</b>, <i>nghiêng</i>) -----
+/** Chữ do người dùng đặt (tên đèn, phòng...) phải "thoát" &, <, > trước khi chèn vào tin HTML. */
+static String esc(const String &s) {
+    String o;
+    o.reserve(s.length() + 8);
+    for (unsigned int i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if (c == '&') o += "&amp;";
+        else if (c == '<') o += "&lt;";
+        else if (c == '>') o += "&gt;";
+        else o += c;
+    }
+    return o;
+}
+
+/** "22:41" theo giờ nhà (múi giờ app gửi kèm lịch hẹn, mặc định GMT+7). "" khi chưa có giờ. */
+static String clockText() {
+    uint32_t t = net.now();
+    if (!t) return "";
+    t += schedules.tzMin() * 60;
+    char b[8];
+    snprintf(b, sizeof(b), "%02u:%02u", (unsigned)((t / 3600) % 24), (unsigned)((t / 60) % 60));
+    return b;
+}
+
+/** Dòng giờ cuối tin: "\n<i>22:41</i>". */
+static String whenLine() {
+    String c = clockText();
+    return c.length() ? "\n<i>" + c + "</i>" : "";
+}
+
+/** Các phòng của 1 ESP, lấy từ tên thiết bị app gửi ("Đèn ngủ · Phòng ngủ 1" -> "Phòng ngủ 1"). */
+static String roomsOf(uint8_t id) {
+    auto it = nodes.find(id);
+    if (it == nodes.end()) return "";
+    String out;
+    for (const String &n : it->second.names) {
+        int p = n.indexOf(" · ");
+        if (p < 0) continue;
+        String room = n.substring(p + strlen(" · "));
+        if (room.length() && out.indexOf(room) < 0) out += (out.length() ? ", " : "") + room;
+    }
+    return out;
+}
+
+/** "ESP 2 (Phòng ngủ 2)" - để biết ngay ESP nào ở đâu. */
+static String nodeWhere(uint8_t id) {
+    String r = roomsOf(id);
+    return nodeLabel(id) + (r.length() ? " (" + r + ")" : "");
+}
+
 // ----- Thông báo cho "đảo" (IslandDrop trên Android, Atoll trên Windows) -----
 // Kênh hg/notify, KHÔNG giữ lại: máy nào đang nghe thì hiện ngay (xem docs/thong-bao-dao.md).
 // level: "info" (hiện nhỏ) | "warn" (hiện lâu hơn) | "alarm" (đè lên nhạc / hẹn giờ + rung).
@@ -177,7 +248,8 @@ static void publishLog(uint8_t node, const String &msg, tg::Alert kind = tg::AL_
     d["msg"] = msg;
     publishJson(nodeTopic(node, "log"), d, false);
     const char *icon = kind == tg::AL_HOT ? "🌡️ " : kind == tg::AL_OTA ? "🆙 " : "⚠️ ";
-    tg::alert(kind, msg.substring(0, 60), String(icon) + nodeLabel(node) + ": " + msg);
+    const char *head = kind == tg::AL_ERROR ? "Lỗi · " : "";
+    tg::alert(kind, msg.substring(0, 60), String(icon) + "<b>" + head + esc(nodeWhere(node)) + "</b>\n" + esc(msg) + whenLine());
     notify(kind == tg::AL_OTA ? "info" : "warn", kind == tg::AL_HOT ? "hot" : kind == tg::AL_OTA ? "ota" : "error",
            msg.substring(0, 60), nodeLabel(node), msg);
 }
@@ -190,10 +262,13 @@ static String nameOf(const String &key) {
 static void publishState(const String &key, bool on) {
     published[key] = on;
     if (on) { if (!onSince.count(key)) onSince[key] = millis(); }
-    else onSince.erase(key);
+    else {
+        onSince.erase(key);
+        lightsKeep.erase(key);
+    }
     auto w = tgWait.find(key);
     if (w != tgWait.end() && w->second.want == on) {
-        tg::send(w->second.chat, String(on ? "💡 Đã BẬT " : "⚫ Đã TẮT ") + nameOf(key));
+        tg::send(w->second.chat, String(on ? "💡 Đã bật <b>" : "⚫ Đã tắt <b>") + esc(nameOf(key)) + "</b>");
         tgWait.erase(w);
     }
     JsonDocument d;
@@ -549,8 +624,8 @@ static void markSeen(uint8_t id) {
         publishStatus(id, true);
         if (n.tgOffAlerted) {
             n.tgOffAlerted = false;
-            tg::alert(tg::AL_OFFLINE, "on" + String(id), "✅ " + nodeLabel(id) + " đã kết nối lại");
-            notify("info", "online", "on" + String(id), nodeLabel(id), "Đã kết nối lại");
+            // Tin "mất kết nối" chưa kịp gửi -> bỏ luôn, khỏi báo gì; đã gửi rồi -> báo "có lại" (gộp)
+            if (!batchRemove(offBatch, id)) batchAdd(onBatch, id);
         }
     }
 }
@@ -627,10 +702,10 @@ static void publishOta(uint8_t node, const char *stage, int pct, const String &m
     publishJson(nodeTopic(node, "update"), d, false);
     Serial.printf("[ota] ESP %u: %s %d%% %s\n", node, stage, pct, msg.c_str());
     if (!strcmp(stage, "done")) {
-        tg::alert(tg::AL_OTA, "ota" + String(node), "🆙 " + nodeLabel(node) + ": " + msg);
+        tg::alert(tg::AL_OTA, "ota" + String(node), "🆙 <b>Cập nhật xong</b>\n" + esc(nodeWhere(node)) + ": " + esc(msg) + whenLine());
         notify("info", "ota", "ota" + String(node), nodeLabel(node), msg);
     } else if (!strcmp(stage, "error")) {
-        tg::alert(tg::AL_OTA, "otaerr" + String(node), "❌ Cập nhật " + nodeLabel(node) + " lỗi: " + msg);
+        tg::alert(tg::AL_OTA, "otaerr" + String(node), "❌ <b>Cập nhật " + esc(nodeWhere(node)) + " lỗi</b>\n" + esc(msg) + whenLine());
         notify("warn", "ota", "otaerr" + String(node), "Cập nhật " + nodeLabel(node) + " lỗi", msg);
     }
 }
@@ -1050,8 +1125,7 @@ static void nodesLoop() {
         // Báo Telegram khi mất hẳn 2 phút (khởi động lại / cập nhật thì khỏi làm phiền)
         if (!n.online && n.hasMac && !n.tgOffAlerted && millis() - n.lastSeen > 120000 && !(job.stage != OTA_IDLE && job.node == id)) {
             n.tgOffAlerted = true;
-            tg::alert(tg::AL_OFFLINE, "off" + String(id), "📴 " + nodeLabel(id) + " mất kết nối hơn 2 phút (mất điện? quá xa trung tâm?)");
-            notify("warn", "offline", "off" + String(id), nodeLabel(id), "Mất kết nối hơn 2 phút");
+            batchAdd(offBatch, id);  // gửi gộp ở flushLinkBatches()
         }
         if (n.online && n.hasTable && n.hasHb && n.hb.cfgRev != n.table.rev && millis() - n.cfgSentAt > CONFIG_RETRY_MS) sendConfig(id);
     }
@@ -1089,32 +1163,77 @@ static const char *const TG_MENU =
     "[{\"text\":\"⚫ Tắt hết\",\"callback_data\":\"off\"}]]}";
 
 static String tgHelp() {
-    return "🏠 HomeGlass - bot riêng của nhà bạn\n\n"
-           "• Bấm nút bên dưới, hoặc gõ:\n"
-           "  bật đèn ngủ / tắt đèn phòng thờ\n"
-           "  tắt hết · trạng thái · đèn\n\n"
+    return "🏠 <b>HomeGlass</b> · bot riêng của nhà bạn\n\n"
+           "Bấm nút bên dưới, hoặc gõ:\n"
+           "• <i>bật đèn ngủ</i> / <i>tắt đèn phòng thờ</i>\n"
+           "• <i>tắt hết</i> · <i>trạng thái</i> · <i>đèn</i>\n\n"
            "Bot báo ngay khi ESP mất kết nối, quá nóng, có lỗi, cập nhật xong.";
 }
 
 static String tgStatusText() {
-    String s = "📊 Trạng thái nhà\n\n";
+    String c = clockText();
+    String s = "📊 <b>Nhà" + (c.length() ? " lúc " + c : String("")) + "</b>\n";
     String onList;
     int nOn = 0;
     for (auto &kv : published) {
         if (!kv.second || !routes.count(kv.first)) continue;
         nOn++;
-        if (nOn <= 12) onList += "  💡 " + nameOf(kv.first) + "\n";
+        if (nOn <= 12) onList += (onList.length() ? ", " : "") + esc(nameOf(kv.first));
     }
-    s += nOn ? "Đang bật " + String(nOn) + ":\n" + onList : String("Tất cả đèn đang tắt\n");
-    s += "\nESP:\n  " + String(mqtt.connected() ? "✅" : "⚠️") + " Trung tâm " + String(chipTemp(), 0) + "°C" +
-         (mqtt.connected() ? "" : " (mất máy chủ MQTT)") + "\n";
+    s += nOn ? "💡 Đang bật " + String(nOn) + ": " + onList + (nOn > 12 ? "…" : "") : String("💡 Tất cả đèn đang tắt");
+    s += "\n📡 " + String(mqtt.connected() ? "✅" : "⚠️") + " Trung tâm " + String(chipTemp(), 0) + "°" +
+         (mqtt.connected() ? "" : " (mất máy chủ MQTT)");
     for (auto &kv : nodes) {
         if (kv.first == HG_MASTER_ID || !kv.second.hasMac) continue;
         const NodeInfo &n = kv.second;
-        s += "  " + String(n.online ? "✅ " : "📴 ") + nodeLabel(kv.first) +
-             (n.online && n.hasHb ? " " + String(n.hb.temp10 / 10.0f, 0) + "°C" : n.online ? "" : " mất kết nối") + "\n";
+        s += " · " + String(n.online ? "✅ " : "📴 ") + nodeLabel(kv.first) +
+             (n.online && n.hasHb ? " " + String(n.hb.temp10 / 10.0f, 0) + "°" : "");
     }
     return s;
+}
+
+/** Gửi các tin "mất kết nối" / "có lại" đã gộp (20 giây sau tin đầu tiên của đợt). */
+static void flushLinkBatches() {
+    uint32_t now = millis();
+    if (!offBatch.ids.empty() && now - offBatch.at > 20000) {
+        const auto &ids = offBatch.ids;
+        String keys, list, title, text;
+        for (uint8_t id : ids) {
+            keys += String(id) + ",";
+            list += (list.length() ? ", " : "") + nodeWhere(id);
+        }
+        if (ids.size() == 1) {
+            String r = roomsOf(ids[0]);
+            title = nodeLabel(ids[0]) + " mất kết nối";
+            text = "📴 <b>" + esc(title) + "</b>\n" + (r.length() ? esc(r) + " · " : String("")) + "hơn 2 phút\nMất điện? Quá xa trung tâm?";
+        } else {
+            title = String(ids.size()) + " ESP mất kết nối";
+            text = "📴 <b>" + title + "</b>\n" + esc(list) + "\nMất cùng lúc: có thể mất điện chung?";
+        }
+        tg::alert(tg::AL_OFFLINE, "off:" + keys, text + whenLine());
+        notify("warn", "offline", "off:" + keys, title, ids.size() == 1 ? String("Mất kết nối hơn 2 phút") : list);
+        offBatch.ids.clear();
+    }
+    if (!onBatch.ids.empty() && now - onBatch.at > 20000) {
+        const auto &ids = onBatch.ids;
+        String keys, list, title, text;
+        for (uint8_t id : ids) {
+            keys += String(id) + ",";
+            list += (list.length() ? ", " : "") + nodeWhere(id);
+        }
+        String c = clockText();
+        if (ids.size() == 1) {
+            String r = roomsOf(ids[0]);
+            title = nodeLabel(ids[0]) + " đã kết nối lại";
+            text = "✅ <b>" + esc(title) + "</b>" + (r.length() ? " · " + esc(r) : String("")) + (c.length() ? " · <i>" + c + "</i>" : String(""));
+        } else {
+            title = String(ids.size()) + " ESP đã kết nối lại";
+            text = "✅ <b>" + title + "</b>\n" + esc(list) + whenLine();
+        }
+        tg::alert(tg::AL_OFFLINE, "on:" + keys, text);
+        notify("info", "online", "on:" + keys, title, ids.size() == 1 ? String("Đã kết nối lại") : list);
+        onBatch.ids.clear();
+    }
 }
 
 /** Bảng nút: mỗi thiết bị 1 nút, bấm = đảo bật/tắt. */
@@ -1164,12 +1283,12 @@ static std::vector<String> tgFind(const String &query) {
 
 static void tgSwitch(int64_t chat, const String &key, bool on) {
     auto r = routes.find(key);
-    if (r == routes.end()) return tg::send(chat, "⚠️ " + nameOf(key) + " chưa gán ESP / kênh trong app");
+    if (r == routes.end()) return tg::send(chat, "⚠️ <b>" + esc(nameOf(key)) + "</b> chưa gán ESP / kênh trong app");
     if (r->second.node != HG_MASTER_ID && !nodes[r->second.node].online) {
-        return tg::send(chat, "📴 " + nameOf(key) + ": " + nodeLabel(r->second.node) + " đang mất kết nối");
+        return tg::send(chat, "📴 <b>" + esc(nameOf(key)) + "</b>: " + esc(nodeWhere(r->second.node)) + " đang mất kết nối");
     }
     auto it = published.find(key);
-    if (it != published.end() && it->second == on) return tg::send(chat, String(on ? "💡 " : "⚫ ") + nameOf(key) + " đã " + (on ? "bật" : "tắt") + " sẵn rồi");
+    if (it != published.end() && it->second == on) return tg::send(chat, String(on ? "💡 <b>" : "⚫ <b>") + esc(nameOf(key)) + "</b> đã " + (on ? "bật" : "tắt") + " sẵn rồi");
     tgWait[key] = {chat, on, millis()};
     command(key, on);
 }
@@ -1181,7 +1300,7 @@ static void tgAllOff(int64_t chat) {
         command(kv.first, false);
         n++;
     }
-    tg::send(chat, n ? "⚫ Đang tắt " + String(n) + " thiết bị…" : String("Tất cả đã tắt sẵn rồi"));
+    tg::send(chat, n ? "⚫ Đang tắt <b>" + String(n) + " thiết bị</b>…" : String("⚫ Tất cả đã tắt sẵn rồi"));
 }
 
 static void handleTg(const tg::In &in) {
@@ -1199,6 +1318,15 @@ static void handleTg(const tg::In &in) {
             tg::answer(in.cbId, String(on ? "Đang bật " : "Đang tắt ") + nameOf(key) + "…");
             return tgSwitch(in.chat, key, on);
         }
+        if (d.startsWith("f:")) {  // nút "Tắt luôn" (nhắc đèn bật quá lâu): luôn TẮT, không đảo
+            String key = d.substring(2);
+            tg::answer(in.cbId, "Đang tắt " + nameOf(key) + "…");
+            return tgSwitch(in.chat, key, false);
+        }
+        if (d.startsWith("k:")) {  // nút "Để nguyên": thôi nhắc đèn này cho tới khi nó được tắt
+            lightsKeep.insert(d.substring(2));
+            return tg::answer(in.cbId, "Được, không nhắc đèn này nữa (tới lần tắt sau)");
+        }
         return tg::answer(in.cbId, "");
     }
 
@@ -1215,16 +1343,16 @@ static void handleTg(const tg::In &in) {
     // Ghép nối: "/start 1234" (bấm link trong app) hoặc gõ đúng 4 số
     String code = tg::pairingCode();
     if (code.length() && (f == "start " + code || f == code)) {
-        if (!tg::addChat(in.chat)) return tg::send(in.chat, "Đã đủ " + String(tg::MAX_CHATS) + " người. Gỡ bớt trong app rồi thử lại.");
+        if (!tg::addChat(in.chat)) return tg::send(in.chat, "⚠️ Đã đủ <b>" + String(tg::MAX_CHATS) + " người</b>. Gỡ bớt trong app rồi thử lại.");
         tg::stopPairing();
-        tg::send(in.chat, "✅ Đã kết nối" + (in.from.length() ? ", chào " + in.from : String("")) + "!\n\n" + tgHelp(), TG_MENU);
+        tg::send(in.chat, "✅ <b>Đã kết nối" + (in.from.length() ? ", chào " + esc(in.from) : String("")) + "!</b>\n\n" + tgHelp(), TG_MENU);
         return;
     }
     if (!tg::allowed(in.chat)) {
         uint32_t &last = tgStrangerAt[in.chat];
         if (!last || millis() - last > 600000) {
             last = millis();
-            tg::send(in.chat, "🔒 Đây là bot riêng của 1 ngôi nhà. Muốn dùng: mở app HomeGlass → Cài đặt → Telegram → Kết nối điện thoại.");
+            tg::send(in.chat, "🔒 <b>Bot riêng của 1 ngôi nhà</b>\nMuốn dùng: mở app HomeGlass → Cài đặt → Telegram → Kết nối điện thoại.");
         }
         if (tgStrangerAt.size() > 32) tgStrangerAt.clear();
         return;
@@ -1240,10 +1368,10 @@ static void handleTg(const tg::In &in) {
     if (on || off) {
         std::vector<String> found = tgFind(f.substring(f.indexOf(' ') + 1));
         if (found.size() == 1) return tgSwitch(in.chat, found[0], on);
-        if (found.size() > 1) return tg::send(in.chat, "Có " + String(found.size()) + " thiết bị trùng tên, bấm chọn:", tgDevicesMarkup(found));
+        if (found.size() > 1) return tg::send(in.chat, "Có <b>" + String(found.size()) + " thiết bị</b> trùng tên, bấm chọn:", tgDevicesMarkup(found));
         return tg::send(in.chat, "🤔 Không thấy thiết bị đó. Bấm để chọn:", tgDevicesMarkup(allKeys()));
     }
-    tg::send(in.chat, "🤔 Mình chưa hiểu. Thử: \"bật đèn ngủ\", \"tắt hết\", \"trạng thái\".", TG_MENU);
+    tg::send(in.chat, "🤔 Mình chưa hiểu. Thử: <i>bật đèn ngủ</i>, <i>tắt hết</i>, <i>trạng thái</i>.", TG_MENU);
 }
 
 static void handleTgCmd(const uint8_t *payload, unsigned int len) {
@@ -1268,7 +1396,7 @@ static void handleTgCmd(const uint8_t *payload, unsigned int len) {
     } else if (cmd == "unpair") {
         tg::clearChats();
     } else if (cmd == "test") {
-        tg::send(0, "🔔 Tin thử từ HomeGlass: bot đang chạy tốt!", TG_MENU);
+        tg::send(0, "🔔 <b>Tin thử từ HomeGlass</b>\nBot đang chạy tốt!" + whenLine(), TG_MENU);
     } else if (cmd == "alerts") {
         tg::setAlerts(d["alerts"] | (uint32_t)tg::AL_DEFAULT, (uint8_t)constrain((int)(d["lh"] | 0), 0, 24));
     } else if (cmd == "remove") {
@@ -1285,7 +1413,7 @@ static void telegramLoop() {
     // Lệnh từ Telegram mà ESP không báo xong
     for (auto it = tgWait.begin(); it != tgWait.end();) {
         if (now - it->second.at > TG_WAIT_MS) {
-            tg::send(it->second.chat, "⚠️ " + nameOf(it->first) + " không phản hồi (servo kẹt / ESP mất kết nối?)");
+            tg::send(it->second.chat, "⚠️ <b>" + esc(nameOf(it->first)) + " không phản hồi</b>\nServo kẹt? ESP mất kết nối?");
             it = tgWait.erase(it);
         } else {
             ++it;
@@ -1298,18 +1426,24 @@ static void telegramLoop() {
         if (h) {
             for (auto &kv : onSince) {
                 if (now - kv.second < (uint32_t)h * 3600000UL) continue;
-                String mk = "{\"inline_keyboard\":[[{\"text\":\"⚫ Tắt luôn\",\"callback_data\":\"" + ("t:" + kv.first).substring(0, 64) + "\"}]]}";
-                tg::alert(tg::AL_LIGHTS, "lh" + kv.first, "💡 " + nameOf(kv.first) + " đã bật hơn " + String(h) + " giờ. Quên tắt?", mk);
+                if (lightsKeep.count(kv.first)) continue;  // đã bấm "Để nguyên"
+                String mk = "{\"inline_keyboard\":[[{\"text\":\"⚫ Tắt luôn\",\"callback_data\":\"" + ("f:" + kv.first).substring(0, 64) +
+                            "\"},{\"text\":\"Để nguyên\",\"callback_data\":\"" + ("k:" + kv.first).substring(0, 64) + "\"}]]}";
+                String name = nameOf(kv.first), room;
+                int dot = name.indexOf(" · ");
+                if (dot > 0) { room = name.substring(dot + strlen(" · ")); name = name.substring(0, dot); }
+                tg::alert(tg::AL_LIGHTS, "lh" + kv.first, "💡 <b>" + esc(name) + " bật hơn " + String(h) + " giờ</b>\n" + (room.length() ? esc(room) + " · " : String("")) + "quên tắt?", mk);
                 notify("info", "light", "lh" + kv.first, nameOf(kv.first), "Đã bật hơn " + String(h) + " giờ. Quên tắt?");
             }
         }
         if (WiFi.status() == WL_CONNECTED && !mqtt.connected()) {
             if (!mqttDownSince) mqttDownSince = now;
-            else if (now - mqttDownSince > 300000) tg::alert(tg::AL_OFFLINE, "mqtt", "⚠️ ESP trung tâm mất kết nối máy chủ MQTT hơn 5 phút: app không điều khiển được, lịch hẹn vẫn chạy. Bot vẫn dùng được.");
+            else if (now - mqttDownSince > 300000) tg::alert(tg::AL_OFFLINE, "mqtt", "⚠️ <b>Mất máy chủ MQTT hơn 5 phút</b>\nApp không điều khiển được, lịch hẹn vẫn chạy. Bot vẫn dùng được." + whenLine());
         } else {
             mqttDownSince = 0;
         }
     }
+    flushLinkBatches();
     if (tg::takeStatusChanged()) publishTgStatus();
 }
 
