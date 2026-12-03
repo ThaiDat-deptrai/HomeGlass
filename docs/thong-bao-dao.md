@@ -43,11 +43,11 @@ Giới hạn máy chủ miễn phí: mỗi máy tối đa 10 kênh nghe và 10 t
 ### Cách hiện trên đảo
 | level | Hiện | Rung | Đè lên nhạc / hẹn giờ |
 |---|---|---|---|
-| `info` | 4 giây | Không | Không (xếp hàng sau) |
-| `warn` | 10 giây | 1 nhịp ngắn | Không (xếp hàng sau) |
-| `alarm` | Tới khi người dùng chạm tắt, tối đa 60 giây | Rung mạnh lặp lại | **Có**: tạm che nhạc / hẹn giờ, tắt báo động xong thì trả lại |
+| `info` | 4 giây | Không | Không: xếp hàng sau nhạc **và** hẹn giờ / bấm giờ |
+| `warn` | 10 giây | 1 nhịp ngắn | **Chen lên nhạc** đang phát (10 giây rồi trả lại nhạc); vẫn xếp hàng sau hẹn giờ / bấm giờ |
+| `alarm` | Tới khi người dùng chạm tắt, tối đa 60 giây | Rung mạnh lặp lại | **Có**: che cả nhạc lẫn hẹn giờ / bấm giờ, tắt báo động xong thì trả lại |
 
-Người dùng đã chốt: báo động **được đè** lên nhạc đang phát.
+Người dùng đã chốt: báo động **được đè** lên mọi thứ; cảnh báo (`warn`) **được chen** lên nhạc nhưng không chen hẹn giờ / bấm giờ (đổi ngày 2026-12-03).
 
 ### Kết nối lại, pin
 - Một kết nối duy nhất, giữ trong dịch vụ nền đang chạy sẵn của app (Android: `DropService`).
