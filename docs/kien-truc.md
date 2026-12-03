@@ -28,6 +28,7 @@ Lúc mở app: đã đăng nhập thì dùng `mqtt.js`; đã chọn "Xem bản d
 | File | Việc |
 |---|---|
 | `js/main.js` | Khởi động: áp cài đặt, đọc cấu hình nhà, tạo store, bật router |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Cài app lên màn hình chính + mở được khi mất mạng. Trang chính luôn lấy bản mới khi có mạng: cập nhật chỉ cần tăng `HG_VERSION`, không phải sửa `sw.js`. Xem [`cai-app.md`](cai-app.md) |
 | **Lõi** | |
 | `core/config.js` | Kiểm tra cấu hình nhà (trùng mã, sai định dạng, ESP không tồn tại), dựng bảng tra |
 | `core/homeData.js` | Đọc file / bản chỉnh trên máy, **thêm-sửa-xóa phòng, thiết bị, ESP** ngay trong app, tải file về |
