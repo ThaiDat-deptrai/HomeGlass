@@ -28,9 +28,9 @@ export const SENSOR_TYPES = {
         binary: { 1: 'Có người', 0: 'Không có người' }, hint: 'Chân OUT của PIR. Vặn 2 chiết áp: thời gian giữ ngắn nhất, độ nhạy vừa phải.' },
     radar: { label: 'Radar RCWL-0516 / LD2410 (chân OUT)', short: 'Radar', icon: 'fa-satellite-dish', group: 'Phát hiện người', driver: 'digital', pins: ['pin'], flags: 0, a: 100,
         binary: { 1: 'Có người', 0: 'Không có người' }, hint: 'Radar xuyên được vách mỏng, thấy cả người ngồi yên (LD2410).' },
-    vl53l0x: { label: 'VL53L0X (khoảng cách laser)', short: 'VL53L0X', icon: 'fa-ruler-horizontal', group: 'Phát hiện người', driver: 'vl53l0x', pins: [], xshut: true,
+    vl53l0x: { label: 'VL53L0X (khoảng cách laser)', short: 'VL53L0X', icon: 'fa-ruler-horizontal', group: 'Phát hiện người', driver: 'vl53l0x', pins: [], xshut: true, near: 10,
         values: [{ label: 'Khoảng cách', unit: 'mm', dec: 0 }], hint: 'Cắm I2C (SDA/SCL). Nhiều con VL53L0X trên 1 ESP: con nào cũng phải nối chân XSHUT.' },
-    hcsr04: { label: 'HC-SR04 (siêu âm)', short: 'HC-SR04', icon: 'fa-wave-square', group: 'Phát hiện người', driver: 'ultrasonic', pins: ['pin', 'pin2'], pinNames: ['TRIG', 'ECHO'],
+    hcsr04: { label: 'HC-SR04 (siêu âm)', short: 'HC-SR04', icon: 'fa-wave-square', group: 'Phát hiện người', driver: 'ultrasonic', pins: ['pin', 'pin2'], pinNames: ['TRIG', 'ECHO'], near: 1,
         values: [{ label: 'Khoảng cách', unit: 'cm', dec: 0 }], hint: 'ECHO ra 5V: nối qua cầu chia áp (1k + 2k) trước khi vào ESP.' },
 
     touch: { label: 'Chạm TTP223 (kiểu nút)', short: 'Chạm', icon: 'fa-hand-pointer', group: 'Nút & công tắc', driver: 'digital', pins: ['pin'], flags: SF.PRESS, a: 30, press: true,
@@ -82,13 +82,26 @@ export const SENSOR_PINS = {
 
 export const typeOf = sensor => SENSOR_TYPES[sensor?.type] || SENSOR_TYPES.digital;
 
+const PRESENT = { 1: 'Có người', 0: 'Không có người' };
+
+/**
+ * Cảm biến khoảng cách có đặt "báo có người khi gần hơn X cm" (sensor.near):
+ * thêm 1 giá trị ảo 2 trạng thái Có người / Không -> dùng như PIR trong luật và mẫu.
+ * near ở danh mục = số đơn vị đo trong 1 cm (VL53L0X đo mm: 10, HC-SR04 đo cm: 1).
+ */
+export const nearOf = sensor => (typeOf(sensor).near && Number(sensor?.near) > 0 ? Number(sensor.near) : 0);
+
 /** Các giá trị đọc được của 1 cảm biến (để chọn trong luật). */
 export function valuesOf(sensor) {
     const t = typeOf(sensor);
     if (t.press) return [];
     if (t.binary) return [{ label: 'Trạng thái', unit: '', dec: 0, binary: t.binary }];
-    return t.values || [];
+    const near = nearOf(sensor);
+    return near ? [...(t.values || []), { label: `Có người (gần hơn ${near} cm)`, unit: '', dec: 0, binary: PRESENT, near: true }] : (t.values || []);
 }
+
+/** Vị trí giá trị 2 trạng thái (Có người / Đang mở...) của cảm biến, -1 nếu không có. */
+export const binaryIndex = sensor => valuesOf(sensor).findIndex(v => v.binary);
 
 /** Chữ hiện giá trị: "Có người", "24.5 °C · 61 %", "–". */
 export function formatValue(sensor, data) {
@@ -96,6 +109,8 @@ export function formatValue(sensor, data) {
     if (!data || data.ok === 0 || !Array.isArray(data.v)) return t.press ? 'Chờ bấm' : '–';
     if (t.press) return 'Sẵn sàng';
     if (t.binary) return t.binary[data.v[0] ? 1 : 0];
+    const near = nearOf(sensor);
+    if (near && Number.isFinite(data.v[0])) return `${PRESENT[data.v[0] < near * t.near ? 1 : 0]} · ${(data.v[0] / t.near).toFixed(0)} cm`;
     return (t.values || []).map((m, i) => {
         const x = data.v[i];
         return x === null || x === undefined || Number.isNaN(x) ? null : `${Number(x).toFixed(m.dec)}${m.unit ? ' ' + m.unit : ''}`;

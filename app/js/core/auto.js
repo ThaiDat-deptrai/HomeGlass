@@ -17,7 +17,7 @@
 // Chi tiết: docs/tu-dong.md
 // =============================================================
 
-import { SENSOR_TYPES, typeOf } from './sensors.js';
+import { SENSOR_TYPES, typeOf, valuesOf, nearOf, binaryIndex } from './sensors.js';
 import { slugify } from './homeData.js';
 
 const KEY = 'hg.auto';
@@ -63,19 +63,29 @@ export function sensorProblems(s, home, all) {
 
 /** Dịch luật sang dạng gọn cho ESP trung tâm (rules.cpp). Cảnh / thiết bị không còn thì bỏ qua bước đó. */
 export function compileRules(rules, { scenes, home, sensors }) {
-    const sensorIds = new Set(sensors.map(s => s.id));
+    const byId = new Map(sensors.map(s => [s.id, s]));
+    const sensorIds = new Set(byId.keys());
+    // Giá trị ảo "Có người" của cảm biến khoảng cách -> so khoảng cách thật (đơn vị đo của cảm biến)
+    const cmp = (x, trigger) => {
+        const s = byId.get(x.sensor);
+        const m = valuesOf(s)[x.idx || 0];
+        if (!m?.near) return { i: x.idx || 0, op: x.op || '>', v: Number(x.v) || 0, ...(trigger ? { h: Number(x.hys) || 0 } : {}) };
+        const scale = typeOf(s).near;
+        const present = Number(x.v) === 1;
+        return { i: 0, op: present ? '<' : '>=', v: nearOf(s) * scale, ...(trigger ? { h: 5 * scale } : {}) };
+    };
     const okDev = key => home.devices.has(key);
     const time = t => ({ kind: t?.kind || 'time', time: t?.time || '00:00', offset: Number(t?.offset) || 0 });
     return rules.map(r => {
         const tr = (r.when || []).map(w => {
-            if (w.type === 'sensor' && sensorIds.has(w.sensor)) return { t: 's', k: w.sensor, i: w.idx || 0, op: w.op || '>', v: Number(w.v) || 0, h: Number(w.hys) || 0, for: Number(w.for) || 0 };
+            if (w.type === 'sensor' && sensorIds.has(w.sensor)) return { t: 's', k: w.sensor, ...cmp(w, true), for: Number(w.for) || 0 };
             if (w.type === 'event' && sensorIds.has(w.sensor)) return { t: 'e', k: w.sensor, ev: Number(w.ev) || 0 };
             if (w.type === 'device' && okDev(w.device)) return w.on === null || w.on === undefined ? { t: 'd', k: w.device } : { t: 'd', k: w.device, on: w.on ? 1 : 0 };
             if (w.type === 'time') return { t: 't', ...time(w) };
             return null;
         }).filter(Boolean);
         const cd = (r.if || []).map(c => {
-            if (c.type === 'sensor' && sensorIds.has(c.sensor)) return { t: 's', k: c.sensor, i: c.idx || 0, op: c.op || '>', v: Number(c.v) || 0 };
+            if (c.type === 'sensor' && sensorIds.has(c.sensor)) return { t: 's', k: c.sensor, ...cmp(c, false) };
             if (c.type === 'device' && okDev(c.device)) return { t: 'd', k: c.device, on: c.on ? 1 : 0 };
             if (c.type === 'window') return { t: 'w', a: time(c.a), b: time(c.b) };
             return null;
@@ -109,7 +119,8 @@ export function ruleSummary(r, { home, sensors, scenes }) {
         if (w.type === 'sensor') {
             const s = sensors.find(x => x.id === w.sensor);
             const t = typeOf(s);
-            const cond = t.binary ? t.binary[Number(w.v) ? 1 : 0] : `${(t.values?.[w.idx || 0]?.label || 'giá trị').toLowerCase()} ${w.op} ${w.v}${t.values?.[w.idx || 0]?.unit || ''}`;
+            const m = valuesOf(s)[w.idx || 0];
+            const cond = m?.binary ? m.binary[Number(w.v) ? 1 : 0] : `${(t.values?.[w.idx || 0]?.label || 'giá trị').toLowerCase()} ${w.op} ${w.v}${t.values?.[w.idx || 0]?.unit || ''}`;
             return `${sName(w.sensor)}: ${cond}${Number(w.for) ? ` đủ ${dur(Number(w.for))}` : ''}`;
         }
         if (w.type === 'event') return `${sName(w.sensor)} ${['được chạm', 'bấm 1 lần', 'bấm đúp', 'giữ lâu'][Number(w.ev) || 0]}`;
@@ -172,7 +183,12 @@ export function fillTemplate(rule, { sensor, device }) {
     };
     [...(r.when || []), ...(r.if || []), ...(r.then || [])].forEach(fill);
     // Mẫu "báo động" dùng với cảm biến 2 trạng thái (rò nước, mưa...): báo khi = 1
-    if (sensor && typeOf(sensor).binary) (r.when || []).forEach(w => { if (w.type === 'sensor' && w.op !== '==') { w.op = '=='; w.v = 1; w.hys = 0; } });
+    const bi = sensor ? binaryIndex(sensor) : -1;
+    if (bi >= 0) (r.when || []).forEach(w => {
+        if (w.type !== 'sensor') return;
+        w.idx = bi;
+        if (w.op !== '==') { w.op = '=='; w.v = 1; w.hys = 0; }
+    });
     if (sensor && typeOf(sensor).press) r.when = (r.when || []).map(w => (w.type === 'sensor' ? { type: 'event', sensor: sensor.id, ev: 1 } : w));
     return r;
 }

@@ -2805,3 +2805,12 @@ html.is-login .app {
 .dur select {
     flex: 0 0 auto !important;
 }
+
+/* Hàng 2 ô bằng nhau (form cảm biến: phòng / ESP, 2 chân cắm) */
+.field-row--even {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.field-row--even:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+}

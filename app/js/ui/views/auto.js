@@ -9,7 +9,7 @@
 
 import { html, render, $ } from '../dom.js';
 import { openSheet } from '../sheet.js';
-import { SENSOR_TYPES, SENSOR_PINS, typeOf, valuesOf, formatValue, devicePins, EVENTS } from '../../core/sensors.js';
+import { SENSOR_TYPES, SENSOR_PINS, typeOf, valuesOf, binaryIndex, formatValue, devicePins, EVENTS } from '../../core/sensors.js';
 import { OPS, TEMPLATES, ruleSummary, fillTemplate } from '../../core/auto.js';
 import { CHANNEL_PINS } from '../../core/protocol.js';
 import { DAYS } from '../../core/schedules.js';
@@ -99,7 +99,7 @@ export function mount(root, ctx) {
                             <optgroup label="${g}">${list.map(([id, t]) => html`<option value="${id}" ${id === s.type ? 'selected' : ''}>${t.label}</option>`)}</optgroup>`)}
                         </select>
                     </label>
-                    <div class="field-row">
+                    <div class="field-row field-row--even">
                         <label class="field"><span>Ở phòng</span>
                             <select id="sRoom"><option value="">– Không thuộc phòng –</option>
                                 ${home().floors.map(f => html`<optgroup label="${f.name}">${f.rooms.map(r => html`<option value="${r.id}" ${r.id === s.room ? 'selected' : ''}>${r.name}</option>`)}</optgroup>`)}
@@ -109,7 +109,12 @@ export function mount(root, ctx) {
                             <select id="sNode">${[...home().nodes.values()].map(n => html`<option value="${n.id}" ${n.id === s.node ? 'selected' : ''}>${n.name} (số ${n.id})</option>`)}</select>
                         </label>
                     </div>
-                    <div class="field-row" id="sPins"></div>
+                    <div class="field-row field-row--even" id="sPins"></div>
+                    <p class="field__hint" id="sI2c">Cắm I2C: SDA/SCL của ESP (C3: GPIO20/21 · S3: GPIO8/9), dùng chung với mạch PCA9685.</p>
+                    <label class="field" id="sNearF"><span>Báo "có người" khi vật ở gần hơn (cm)</span>
+                        <input type="number" id="sNear" min="0" max="400" placeholder="Ví dụ: 50 (để trống = chỉ đo khoảng cách)" value="${s.near || ''}" />
+                    </label>
+                    <p class="field__hint" id="sNearHint">Đặt số này thì cảm biến dùng được như PIR ("Có người / Không có người") trong luật và mẫu "Có người thì bật đèn". Muốn bắt người ở xa hơn thì tăng số.</p>
                     <div class="row" id="sInvRow">
                         <span class="row__label row__label--wrap"><i class="fa-solid fa-right-left"></i>
                             <span>Đảo giá trị<small>Bật nếu cảm biến báo NGƯỢC (vd không có người mà hiện "có người").</small></span></span>
@@ -141,8 +146,11 @@ export function mount(root, ctx) {
                     };
                     let pinsHtml = t.pins.map((p, i) => pinSelect(p, t.pinNames?.[i] ? `Chân ${t.pinNames[i]}` : 'Chân tín hiệu', false)).join('');
                     if (t.xshut) pinsHtml += pinSelect('pin', 'Chân XSHUT (nếu có)', true);
-                    if (!t.pins.length) pinsHtml += `<p class="field__hint">Cắm I2C: SDA/SCL của ESP (C3: GPIO20/21 · S3: GPIO8/9), dùng chung với mạch PCA9685.</p>`;
                     $('#sPins', el).innerHTML = pinsHtml;
+                    $('#sPins', el).hidden = !pinsHtml;
+                    $('#sI2c', el).hidden = !!t.pins.length;
+                    $('#sNearF', el).hidden = !t.near;
+                    $('#sNearHint', el).hidden = !t.near;
                     $('#sInvRow', el).hidden = t.driver !== 'digital';
                     $('#sCal', el).hidden = !t.calib;
                     if (t.calib) {
@@ -196,6 +204,8 @@ export function mount(root, ctx) {
                     s.name = $('#sName', sheet).value.trim();
                     s.room = $('#sRoom', sheet).value || null;
                     s.invert = $('#sInv', sheet).getAttribute('aria-checked') === 'true';
+                    if (SENSOR_TYPES[s.type].near) s.near = Math.max(0, Math.min(400, Number($('#sNear', sheet).value) || 0));
+                    else delete s.near;
                     if (SENSOR_TYPES[s.type].calib) {
                         s.a = Math.max(0, Math.min(4095, Number($('#sA', sheet).value) || 0));
                         s.b = Math.max(0, Math.min(4095, Number($('#sB', sheet).value) || 0));
@@ -221,7 +231,7 @@ export function mount(root, ctx) {
                 const sensors = auto.sensors();
                 const fits = (need, s) => {
                     const t = typeOf(s);
-                    if (need === 'binary') return !!t.binary;
+                    if (need === 'binary') return binaryIndex(s) >= 0;
                     if (need === 'press') return !!t.press;
                     if (need === 'value') return !!t.values;
                     return !t.press;
@@ -439,8 +449,9 @@ export function mount(root, ctx) {
                     if (t.dataset.binary !== undefined) { obj.op = '=='; obj.hys = 0; }
                     if (f === 'sensor') {
                         const s = auto.sensor(value);
-                        obj.idx = 0;
-                        if (valuesOf(s)[0]?.binary) { obj.op = '=='; obj.v = 1; obj.hys = 0; }
+                        const bi = binaryIndex(s);
+                        obj.idx = Math.max(0, bi);
+                        if (bi >= 0) { obj.op = '=='; obj.v = 1; obj.hys = 0; }
                     }
                     if (t.dataset.redraw !== undefined && e.type === 'change') redraw();
                 };
