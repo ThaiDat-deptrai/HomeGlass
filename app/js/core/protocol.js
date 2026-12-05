@@ -15,6 +15,8 @@
 /** Phiên bản giao thức. Chỉ tăng khi đổi cách đóng gói KHÔNG tương thích. */
 export const PROTOCOL = 1;
 
+import { nodeSensors } from './sensors.js';
+
 const ROOT = 'hg';
 
 export const topics = {
@@ -42,7 +44,11 @@ export const topics = {
 
     // ----- Cảnh báo tức thì (trung tâm gửi, KHÔNG giữ lại) - xem docs/thong-bao-dao.md -----
     // Chỉ app Windows nghe kênh này (để hiện thông báo Windows), web / Android không cần.
-    notify: `${ROOT}/notify`
+    notify: `${ROOT}/notify`,
+
+    // ----- Cảm biến tự khai báo (key = mã cảm biến) - xem docs/tu-dong.md -----
+    sensorValue: key => `${ROOT}/sen/${key}/v`,   // ESP -> app: {"v":[...], "ok":1} (giữ lại)
+    sensorEvent: key => `${ROOT}/sen/${key}/ev`   // ESP -> app: {"ev":1|2|3} bấm / bấm đúp / giữ (không giữ lại)
 };
 
 /** Các kênh app cần nghe. */
@@ -53,11 +59,13 @@ export const APP_SUBSCRIPTIONS = [
     // Gộp mọi tin của ESP vào 1 kênh: máy chủ EMQX miễn phí chỉ cho nghe tối đa 10 kênh.
     // (status, temp, health, log, update, tg; các loại khác app tự bỏ qua)
     `${ROOT}/node/+/+`,
-    `${ROOT}/home/+`
+    `${ROOT}/home/+`,
+    `${ROOT}/sen/+/+`   // giá trị + sự kiện cảm biến
 ];
 
 /** Tên các "tài liệu chung" đồng bộ qua kênh hg/home/<tên>. */
-export const DOCS = ['config', 'scenes', 'schedules'];
+// auto = cảm biến + luật (bản để các app sửa). ESP trung tâm đọc bản đã dịch ở hg/home/rules.
+export const DOCS = ['config', 'scenes', 'schedules', 'auto'];
 
 /**
  * Tách tên kênh thành ý nghĩa.
@@ -73,6 +81,7 @@ export function parseTopic(topic) {
     if (p[1] === 'node' && p.length === 4 && /^\d+$/.test(p[2])) return { kind: 'node', id: Number(p[2]), what: p[3] };
     if (p[1] === 'home' && p.length === 3) return { kind: 'home', name: p[2] };
     if (p[1] === 'notify' && p.length === 2) return { kind: 'notify' };
+    if (p[1] === 'sen' && p.length === 4) return { kind: 'sensor', key: p[2], what: p[3] };
     return null;
 }
 
@@ -133,9 +142,14 @@ export function readTemp(data) {
  *   k = key thiết bị, ch = kênh (chân), a = cách bật tắt: 'servo' | 'relay' | 'stairs'
  * Thiết bị chưa gán ESP hoặc chưa chọn kênh thì không có trong bảng.
  */
-export function buildNodeConfigs(home, rev) {
+export function buildNodeConfigs(home, rev, sensors = []) {
     const out = new Map();
-    home.nodes.forEach(n => out.set(n.id, { rev, devices: [] }));
+    home.nodes.forEach(n => {
+        const table = { rev, devices: [] };
+        const list = nodeSensors(sensors, n.id);
+        if (list.length) table.sensors = list;  // ESP bản cũ (chưa có cảm biến) tự bỏ qua mục này
+        out.set(n.id, table);
+    });
     home.allDevices.forEach(d => {
         const table = out.get(d.node);
         if (!table) return;

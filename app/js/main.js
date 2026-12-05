@@ -21,6 +21,7 @@ import { createDemoTransport } from './transport/demo.js';
 import { createMqttTransport } from './transport/mqtt.js';
 import { getAuth, clearAuth, getMode, setMode, setLoginNotice } from './core/auth.js';
 import { createSync } from './core/sync.js';
+import { createAuto } from './core/auto.js';
 import { showLogin } from './ui/views/login.js';
 import { createRouter } from './ui/router.js';
 import { toast } from './ui/toast.js';
@@ -36,6 +37,7 @@ import * as scenesView from './ui/views/scenes.js';
 import * as assistantView from './ui/views/assistant.js';
 import * as settingsView from './ui/views/settings.js';
 import * as manageView from './ui/views/manage.js';
+import * as autoView from './ui/views/auto.js';
 
 const CONFIG_URL = '../config/home.json';
 
@@ -138,6 +140,9 @@ async function start() {
     const scenes = createScenes(home);
     scenes.watch(store); // kịch bản đang bật sẽ tự "tắt" khi thiết bị bị đổi khác đi
     const schedules = createSchedules(home.raw.location);
+    const auto = createAuto(); // cảm biến + luật tự động (ESP trung tâm chạy luật)
+    transport.setSensors?.(auto.sensors());
+    auto.onChange(() => transport.setSensors?.(auto.sensors()));
 
     // Bản demo: app tự chạy lịch hẹn khi đang mở (bản thật: ESP trung tâm chạy)
     if (transport.name === 'demo') {
@@ -200,6 +205,7 @@ async function start() {
         store,
         scenes,
         schedules,
+        auto,
         settings,
         toast,
         homeSource: () => source,
@@ -243,7 +249,8 @@ async function start() {
                 exportedAt: d.toISOString(),
                 home: ctx.home.raw,
                 scenes: scenes.exportCustom(),
-                schedules: schedules.list()
+                schedules: schedules.list(),
+                auto: auto.exportAll()
             }, `homeglass-sao-luu-${stamp}.json`);
         },
 
@@ -257,6 +264,7 @@ async function start() {
             if (isBackup) {
                 scenes.importCustom(obj.scenes);
                 schedules.importAll(obj.schedules);
+                if (obj.auto) auto.importAll(obj.auto);
             }
             return isBackup ? 'full' : 'home';
         }
@@ -266,12 +274,14 @@ async function start() {
     const REMOTE_TEXT = {
         config: 'Cấu hình nhà vừa được cập nhật',
         scenes: 'Kịch bản vừa được cập nhật',
-        schedules: 'Lịch hẹn giờ vừa được cập nhật'
+        schedules: 'Lịch hẹn giờ vừa được cập nhật',
+        auto: 'Cảm biến & luật tự động vừa được cập nhật'
     };
     const sync = transport.docs ? createSync({
         docs: transport.docs,
         scenes,
         schedules,
+        auto,
         by: transport.user || '',
         app: {
             home: () => ctx.home,
@@ -300,7 +310,8 @@ async function start() {
             '/scenes': { mount: scenesView.mount },
             '/assistant': { mount: assistantView.mount },
             '/settings': { mount: settingsView.mount },
-            '/manage': { mount: manageView.mount, parent: '/settings' }
+            '/manage': { mount: manageView.mount, parent: '/settings' },
+            '/auto': { mount: autoView.mount, parent: '/settings' }
         }
     });
 

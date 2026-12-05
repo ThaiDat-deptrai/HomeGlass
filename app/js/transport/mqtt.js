@@ -366,6 +366,12 @@ export function createMqttTransport(auth) {
             return;
         }
 
+        if (t.kind === 'sensor') {
+            if (t.what === 'v') handlers.onSensor?.(t.key, data);   // data = null: cảm biến đã bị xóa
+            else if (t.what === 'ev' && data && !retained) handlers.onSensorEvent?.(t.key, Number(data.ev) || 0);
+            return;
+        }
+
         if (t.kind === 'notify') {
             if (!retained && data) desktopNotify(data);
             return;

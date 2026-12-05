@@ -2654,3 +2654,154 @@ html.is-login .app {
 .tg-alerts select {
     max-width: 130px;
 }
+/* =============================================================
+   CẢM BIẾN & TỰ ĐỘNG (ui/views/auto.js)
+   ============================================================= */
+.sensor-val {
+    flex: 0 0 auto;
+    max-width: 40%;
+    padding: 4px 10px;
+    border-radius: var(--r-pill);
+    background: var(--icon-bg);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    line-height: 1.25;
+}
+
+.sensor-val.is-flash {
+    animation: sensor-flash 1.2s var(--ease-ios);
+}
+
+@keyframes sensor-flash {
+    0% { background: var(--accent); color: #fff; transform: scale(1.08); }
+    100% { background: var(--icon-bg); transform: none; }
+}
+
+.manage-list li:has(> .icon-btn),
+.rule-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.manage-list li > .manage-item {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.rule-row .manage-item small {
+    white-space: normal;
+    line-height: 1.35;
+}
+
+.tpl-list {
+    display: grid;
+    gap: 6px;
+}
+
+.tpl-list .manage-item small {
+    white-space: normal;
+}
+
+.sheet__inline-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.rule-sec {
+    margin: 14px 0 6px;
+}
+
+.rule-sec h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-2);
+    letter-spacing: 0.02em;
+}
+
+.rule-sec h3 b {
+    color: var(--accent);
+    font-weight: 800;
+    margin-right: 4px;
+}
+
+.rule-item {
+    margin-bottom: 8px;
+    padding: 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--icon-bg);
+}
+
+.rule-item__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.rule-item__body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.rule-item select,
+.rule-item input {
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--glass);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+}
+
+.rule-item select {
+    flex: 1 1 160px;
+}
+
+.rule-item input[type="text"] {
+    flex: 1 1 100%;
+}
+
+.rule-kind {
+    flex: 1 1 auto !important;
+    font-weight: 700;
+}
+
+.rule-sub {
+    display: flex;
+    flex: 1 1 100%;
+    align-items: center;
+    gap: 8px;
+}
+
+.rule-sub > small,
+.dur small {
+    color: var(--text-3);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.dur {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.dur input {
+    width: 84px;
+}
+
+.dur select {
+    flex: 0 0 auto !important;
+}

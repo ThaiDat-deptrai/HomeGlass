@@ -16,6 +16,7 @@
 // =============================================================
 
 import { STAIRS_DEFAULTS } from '../core/stairs.js';
+import { typeOf } from '../core/sensors.js';
 
 const STORAGE_KEY = 'hg.demo.states';
 const ATTRS_KEY = 'hg.demo.attrs';
@@ -102,9 +103,51 @@ export function createDemoTransport(initialHome) {
         if (handlers) h.nodes.forEach(n => { if (!temps.has(n.id)) backfill(n.id); });
     }
 
+    // ----- Cảm biến ảo: giá trị trôi nhẹ, cảm biến 2 trạng thái thỉnh thoảng đổi -----
+    let sensorList = [];
+    const sensorVals = {};
+    let sensorTimer = null;
+    function sensorStart(list) {
+        const base = { pir: 0, radar: 0, door: 0, float: 1, rainD: 0, leak: 0, soil: 45, waterA: 60, rainA: 5, gas: 8, ldr: 55, analog: 1200, vl53l0x: 1500, hcsr04: 150, bh1750: 320 };
+        sensorList = list;
+        list.forEach(s => {
+            if (sensorVals[s.id]) return;
+            const t = typeOf(s);
+            if (t.press) return;
+            if (t.values?.length > 1) sensorVals[s.id] = [27 + Math.random() * 3, 60 + Math.random() * 10, 1008].slice(0, t.values.length);
+            else if (t.values?.[0]?.label === 'Nhiệt độ') sensorVals[s.id] = [26 + Math.random() * 4];
+            else sensorVals[s.id] = [base[s.type] ?? 0];
+        });
+        list.forEach(s => sensorVals[s.id] && handlers?.onSensor?.(s.id, { v: sensorVals[s.id], ok: 1 }));
+        clearInterval(sensorTimer);
+        if (!list.length) return;
+        sensorTimer = setInterval(() => {
+            sensorList.forEach(s => {
+                const v = sensorVals[s.id];
+                if (!v) return;
+                const t = typeOf(s);
+                if (t.binary) { if (Math.random() < 0.06) v[0] = v[0] ? 0 : 1; }
+                else v.forEach((x, i) => { v[i] = Math.round((x + (Math.random() - 0.5) * Math.max(0.4, Math.abs(x) * 0.02)) * 10) / 10; });
+                handlers?.onSensor?.(s.id, { v: [...v], ok: 1 });
+            });
+        }, 4000);
+    }
+
     return {
         name: 'demo',
         sync,
+
+        /** Danh sách cảm biến đổi (core/auto.js): tạo giá trị ảo cho từng con. */
+        setSensors: list => sensorStart(list || []),
+
+        /** Bấm vào cảm biến trong bản demo: 2 trạng thái thì đảo, nút thì giả lập 1 cú bấm. */
+        poke(key) {
+            const s = sensorList.find(x => x.id === key);
+            if (!s) return;
+            if (typeOf(s).press) return handlers?.onSensorEvent?.(key, 1);
+            const v = sensorVals[key];
+            if (v && typeOf(s).binary) { v[0] = v[0] ? 0 : 1; handlers?.onSensor?.(key, { v: [...v], ok: 1 }); }
+        },
 
         connect(h) {
             handlers = h;

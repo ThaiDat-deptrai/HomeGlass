@@ -26,12 +26,16 @@
 #include "hg_outputs.h"
 #include "hg_secrets.h"
 #include "hg_sys.h"
+#include "hg_sensors.h"
 #include "stairs.h"
 
 using namespace hg;
 
 static Secrets sec;  // ESP phòng chỉ cần khóa mạng (đọc từ flash, xem hg_secrets.h)
 static Stairs stairs;  // chỉ chạy khi bảng kênh có "cầu thang" (ESP cầu thang)
+static Sensors sensors;  // cảm biến app khai báo cho ESP này (hg_sensors.h)
+static MsgSensorsCfg sensCfg = {};
+static void sendLog(const String &text);
 
 static const uint32_t WDT_TIMEOUT_S = 20;
 static const uint32_t SCAN_DWELL_MS = 260;      // nghe mỗi kênh bao lâu khi dò tìm trung tâm
@@ -128,6 +132,20 @@ static void applyStairs() {
     if (pinClash) Serial.println("[!] Kênh 1/2 trùng chân XSHUT cảm biến cầu thang (GPIO 4/3): đừng gán thiết bị khác vào 2 kênh này");
 }
 
+/** Chân đang dùng cho servo / relay / cầu thang -> cảm biến không được cắm trùng. */
+static uint64_t busyPins() {
+    uint64_t m = 0;
+    const Table &t = outputs.table();
+    for (uint8_t i = 0; i < t.n; i++) {
+        uint8_t ch = t.e[i].ch;
+        if (ch >= 1 && ch <= 8) m |= 1ULL << HG_CH_PINS[ch - 1];
+    }
+    if (stairs.active()) m |= (1ULL << HG_STAIRS_XSHUT_BOTTOM) | (1ULL << HG_STAIRS_XSHUT_TOP);
+    return m;
+}
+
+static void applySensors() { sensors.configure(sensCfg, busyPins()); }
+
 // =============================================================
 // Lưu / đọc flash
 // =============================================================
@@ -143,6 +161,12 @@ static void loadTable() {
     }
     savedStates = prefs.getUShort("st", 0);
     outputs.apply(t, savedStates);
+    // Danh sách cảm biến (mất trung tâm vẫn đọc + báo khi có lại)
+    MsgSensorsCfg c = {};
+    if (prefs.getBytesLength("sen") == sizeof(c)) {
+        prefs.getBytes("sen", &c, sizeof(c));
+        if (c.n <= HG_MAX_SENSORS && sensorsCrc(c) == c.crc) sensCfg = c;
+    }
 }
 
 static void saveTable(const Table &t) {
@@ -178,6 +202,35 @@ static void sendHeartbeat() {
         MsgStairsInfo si = {stairs.idx(), stairs.cfgCrc(), stairs.hw()};
         sendToMaster(MSG_STAIRS_INFO, &si, sizeof(si));
     }
+    // Cho trung tâm biết đang giữ danh sách cảm biến nào (khác thì trung tâm gửi lại) + con nào đọc được
+    MsgSensorInfo info = {sensors.crc(), sensors.okMask()};
+    sendToMaster(MSG_SENSOR_INFO, &info, sizeof(info));
+}
+
+/** Cảm biến có giá trị mới / sự kiện -> báo trung tâm (trung tâm chạy luật + đẩy lên app). */
+static void onSensor(uint8_t idx, uint8_t kind, uint8_t count, const float v[3]) {
+    MsgSensor m = {idx, kind, count, {v[0], v[1], v[2]}};
+    sendToMaster(MSG_SENSOR, &m, sizeof(m));  // sự kiện bấm nút chỉ gửi 1 lần: gửi lặp thì luật "đảo" sẽ đảo 2 lần
+}
+
+static void onSensorsCfg(const Packet &p) {
+    if (p.h.len < offsetof(MsgSensorsCfg, s)) return;
+    MsgSensorsCfg c = {};
+    memcpy(&c, p.data, min<size_t>(p.h.len, sizeof(c)));
+    if (c.n > HG_MAX_SENSORS || sensorsCrc(c) != c.crc) {
+        sendLog("Danh sách cảm biến nhận được bị lỗi, chờ gửi lại");
+        return;
+    }
+    if (c.crc != sensCfg.crc || memcmp(&c, &sensCfg, sizeof(c))) {
+        sensCfg = c;
+        MsgSensorsCfg old = {};
+        if (prefs.getBytesLength("sen") == sizeof(old)) prefs.getBytes("sen", &old, sizeof(old));
+        if (memcmp(&old, &sensCfg, sizeof(sensCfg))) prefs.putBytes("sen", &sensCfg, sizeof(sensCfg));
+        applySensors();
+        Serial.printf("[sen] %u cảm biến\n", sensCfg.n);
+    }
+    MsgSensorInfo info = {sensors.crc(), sensors.okMask()};
+    sendToMaster(MSG_SENSOR_INFO, &info, sizeof(info));  // báo "đã nhận"
 }
 
 static void sendLog(const String &text) {
@@ -282,6 +335,7 @@ static void onConfig(const Packet &p) {
     if (t.rev != old.rev) {
         outputs.apply(t, states);
         applyStairs();
+        applySensors();  // chân thiết bị đổi -> kiểm lại chân cảm biến
         saveTable(t);
         saveAt = millis() + 1000;
         Serial.printf("[cfg] bảng kênh mới: %u thiết bị\n", t.n);
@@ -449,6 +503,7 @@ static void serialLoop() {
                 allStates() & (1u << i) ? "BẬT" : "tắt");
         }
         stairs.printInfo();
+        sensors.printInfo();
         Serial.printf("  beacon nhận %u | gói bị từ chối %u | gửi OK %u, lỗi %u | mã hóa %s\n",
             (unsigned)beaconCount, (unsigned)net.rejected(), (unsigned)net.sentOk(), (unsigned)net.sentFail(), net.encrypted() ? "có" : "không");
     } else if (line == "debug") {
@@ -521,6 +576,7 @@ void loop() {
     led.loop();
     outputs.loop();
     stairs.loop(net.now());  // chạy cả khi mất trung tâm / chưa đặt số ESP
+    sensors.loop(now);
     chipTemp();
     beaconTick();
 
@@ -546,6 +602,7 @@ void loop() {
             case MSG_CMD: if (p.h.from == HG_MASTER_ID) onCmd(p); break;
             case MSG_NODECMD: if (p.h.from == HG_MASTER_ID) onNodeCmd(p); break;
             case MSG_STAIRS_CFG: if (p.h.from == HG_MASTER_ID) onStairsCfg(p); break;
+            case MSG_SENSORS_CFG: if (p.h.from == HG_MASTER_ID) onSensorsCfg(p); break;
             case MSG_OTA_BEGIN: if (p.h.from == HG_MASTER_ID) onOtaBegin(p); break;
             case MSG_OTA_DATA: if (p.h.from == HG_MASTER_ID) onOtaData(p); break;
             case MSG_OTA_END: if (p.h.from == HG_MASTER_ID) onOtaEnd(); break;

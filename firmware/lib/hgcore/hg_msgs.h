@@ -32,6 +32,10 @@ enum MsgType : uint8_t {
     MSG_STAIRS_CFG = 10,  // trung tâm -> phòng: cài đặt cầu thang (độ sáng, hiệu ứng, ban đêm...)
     MSG_STAIRS_INFO = 11, // phòng -> trung tâm: đang giữ cài đặt nào (mã CRC) + phần cứng có đủ không
     MSG_EVENT = 12,       // phòng -> trung tâm: sự kiện (cảm biến thấy người đi lên / xuống)
+    // ----- Cảm biến tự khai báo trong app (từ 0.5.0, xem docs/tu-dong.md) -----
+    MSG_SENSORS_CFG = 13, // trung tâm -> phòng: danh sách cảm biến cắm trên ESP này
+    MSG_SENSOR = 14,      // phòng -> trung tâm: giá trị mới / sự kiện (bấm, giữ...) của 1 cảm biến
+    MSG_SENSOR_INFO = 15, // phòng -> trung tâm: đang giữ danh sách nào (CRC) + cảm biến nào đọc được
     // ----- Cập nhật firmware qua mạng (OTA): trung tâm gửi file cho ESP phòng từng mẩu -----
     // ESP phòng bản cũ không biết các loại gói này -> tự bỏ qua (không hỏng gì).
     MSG_OTA_BEGIN = 20, // trung tâm -> phòng: chuẩn bị nhận file (dung lượng + mã SHA-256)
@@ -120,6 +124,44 @@ struct MsgStairsInfo { uint8_t idx; uint32_t cfgCrc; uint8_t hw; };  // hw = SI_
 enum EventKind : uint8_t { EV_MOTION = 1 };
 struct MsgEvent { uint8_t idx; uint8_t kind; uint8_t dir; };  // dir: 0 = đi lên, 1 = đi xuống
 
+// ----- Cảm biến (driver nằm trong hg_sensors.cpp) -----
+static const uint8_t HG_MAX_SENSORS = 8;    // tối đa cảm biến trên 1 ESP
+enum SensorType : uint8_t {
+    SEN_DIGITAL = 1,     // chân vào bật/tắt: PIR, chạm TTP223, nút, công tắc cửa, phao, mưa (D0)...
+    SEN_ANALOG = 2,      // chân ADC: độ ẩm đất, quang trở, khí gas MQ, mưa (A0), mực nước...
+    SEN_VL53L0X = 3,     // khoảng cách laser (mm), I2C
+    SEN_ULTRASONIC = 4,  // HC-SR04 (cm): pin = TRIG, pin2 = ECHO
+    SEN_DHT = 5,         // DHT11 / DHT22: nhiệt độ + độ ẩm (mode = 11 hoặc 22)
+    SEN_BH1750 = 6,      // ánh sáng (lux), I2C
+    SEN_SHT3X = 7,       // nhiệt độ + độ ẩm, I2C
+    SEN_AHT = 8,         // AHT10 / AHT20: nhiệt độ + độ ẩm, I2C
+    SEN_BME280 = 9,      // BME280 / BMP280: nhiệt độ + (độ ẩm) + áp suất, I2C
+    SEN_DS18B20 = 10,    // nhiệt độ dây 1 sợi (1-Wire)
+};
+// Cờ cảm biến
+static const uint8_t SF_INVERT = 0x01;   // đảo giá trị (chân kéo xuống = "có")
+static const uint8_t SF_PULLUP = 0x02;   // bật điện trở kéo lên trong chip
+static const uint8_t SF_PULLDOWN = 0x04; // bật điện trở kéo xuống trong chip
+static const uint8_t SF_PRESS = 0x08;    // kiểu NÚT: báo sự kiện bấm / bấm đúp / giữ thay vì bật-tắt
+struct SensorDef {          // 12 byte
+    uint8_t type;           // SensorType
+    int8_t pin, pin2;       // -1 = không dùng
+    uint8_t flags;          // SF_*
+    uint8_t addr;           // địa chỉ I2C (0 = mặc định của loại đó)
+    uint8_t mode;           // DHT: 11 / 22
+    uint16_t a, b;          // digital: a = chống dội (ms). analog: a = số đo ứng với 0%, b = ứng với 100% (a == b: giữ số thô)
+    uint16_t period;        // đọc mỗi bao nhiêu ms (0 = mặc định của loại)
+
+};
+struct MsgSensorsCfg { uint32_t crc; uint8_t n; SensorDef s[HG_MAX_SENSORS]; };  // crc = CRC32 của n + s[0..n)
+enum SensorKind : uint8_t { SK_VALUE = 0, SK_EVENT = 1 };
+enum SensorEvent : uint8_t { SE_CLICK = 1, SE_DOUBLE = 2, SE_LONG = 3 };
+struct MsgSensor { uint8_t idx; uint8_t kind; uint8_t count; float v[3]; };  // SK_VALUE: count giá trị; SK_EVENT: v[0] = SensorEvent
+struct MsgSensorInfo { uint32_t crc; uint8_t ok; };  // ok: bit i = cảm biến i đọc được
+
+/** CRC danh sách cảm biến (chỉ tính n dòng đầu). */
+uint32_t sensorsCrc(const MsgSensorsCfg &c);
+
 // ----- OTA -----
 static const uint16_t HG_OTA_CHUNK = 200;   // byte dữ liệu mỗi gói
 enum OtaResult : uint8_t {
@@ -142,6 +184,8 @@ static_assert(sizeof(MsgLog) <= HG_MAX_PAYLOAD, "Gói log quá lớn");
 static_assert(sizeof(MsgOtaData) <= HG_MAX_PAYLOAD, "Mẩu OTA quá lớn");
 
 static_assert(sizeof(MsgStairsCfg) <= HG_MAX_PAYLOAD, "Gói cài đặt cầu thang quá lớn");
+static_assert(sizeof(MsgSensorsCfg) <= HG_MAX_PAYLOAD, "Danh sách cảm biến quá lớn");
+static_assert(sizeof(SensorDef) == 12, "SensorDef phải đúng 12 byte (2 bên giống nhau)");
 
 /** CRC32 bảng kênh (chỉ tính các dòng đang dùng). */
 uint32_t tableCrc(const Table &t);

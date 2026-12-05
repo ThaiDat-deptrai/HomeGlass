@@ -63,6 +63,11 @@ uint32_t tableCrc(const Table &t) {
     return ~crc;
 }
 
+uint32_t sensorsCrc(const MsgSensorsCfg &c) {
+    uint8_t n = min<uint8_t>(c.n, HG_MAX_SENSORS);
+    return crc32Of(&c.s, n * sizeof(SensorDef)) ^ (n * 0x9E3779B1u);
+}
+
 uint32_t crc32Of(const void *data, size_t len) {
     uint32_t crc = 0xFFFFFFFF;
     const uint8_t *p = reinterpret_cast<const uint8_t *>(data);

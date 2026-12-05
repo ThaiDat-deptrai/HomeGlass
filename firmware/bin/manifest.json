@@ -1,18 +1,18 @@
 {
     "v":  1,
-    "built":  "2026-12-03T05:48:39Z",
+    "built":  "2026-12-05T11:18:26Z",
     "master":  {
-                   "ver":  "0.4.2",
-                   "file":  "master-0.4.2.bin",
-                   "size":  1044560,
-                   "sha256":  "3dabd8ecd36cf96b6b9859740f90943c819edc953703beeca408e140c0893a4d",
+                   "ver":  "0.5.0",
+                   "file":  "master-0.5.0.bin",
+                   "size":  1090528,
+                   "sha256":  "65b8bf5b96c9480c6d2669a32b3b8a3998fb0053a0311019d88c69e2e84ea697",
                    "chip":  "ESP32-S3"
                },
     "node":  {
-                 "ver":  "0.4.2",
-                 "file":  "node-0.4.2.bin",
-                 "size":  805344,
-                 "sha256":  "124a5af7c99ec90bdcade4b075c8130a0b8887a552d3f288f5e9a21f8176f2a5",
+                 "ver":  "0.5.0",
+                 "file":  "node-0.5.0.bin",
+                 "size":  823360,
+                 "sha256":  "0cae885b04b05e3a00210514ddfc9456b800e29ec4932b84b510f54607a54d7f",
                  "chip":  "ESP32-C3"
              }
 }

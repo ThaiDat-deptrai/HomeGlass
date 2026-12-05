@@ -178,6 +178,11 @@ export function mount(root, ctx) {
                     <span class="row__value">${home.rooms.size} khu vực · ${home.allDevices.length} thiết bị · ${home.nodes.size} ESP</span>
                     <i class="fa-solid fa-chevron-right row__go"></i>
                 </a>
+                <a class="row row--link" href="#/auto">
+                    <span class="row__label"><i class="fa-solid fa-microchip"></i>Cảm biến & tự động</span>
+                    <span class="row__value">${ctx.auto.sensors().length} cảm biến · ${ctx.auto.rules().length} luật</span>
+                    <i class="fa-solid fa-chevron-right row__go"></i>
+                </a>
                 <button class="row row--link row--btn" id="telegram">
                     <span class="row__label"><i class="fa-brands fa-telegram"></i>Thông báo Telegram</span>
                     <span class="row__value">${tgText()}</span>

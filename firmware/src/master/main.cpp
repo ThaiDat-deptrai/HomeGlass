@@ -35,7 +35,9 @@
 #include "hg_link.h"
 #include "hg_outputs.h"
 #include "hg_secrets.h"
+#include "hg_sensors.h"
 #include "hg_sys.h"
+#include "rules.h"
 #include "schedules.h"
 #include "telegram.h"
 
@@ -58,6 +60,18 @@ static Outputs outputs;   // thiết bị cắm thẳng vào ESP trung tâm (n�
 static Led led;
 static Button button;
 static Schedules schedules;
+static Rules rules;          // luật tự động (rules.h)
+static Sensors localSensors; // cảm biến cắm thẳng vào ESP trung tâm (nếu có)
+
+// ---------- Giá trị cảm biến mới nhất (key cảm biến -> giá trị) ----------
+struct SenVal {
+    float v[3] = {0, 0, 0};
+    uint8_t n = 0;
+    uint32_t at = 0;       // lúc nhận (millis)
+    uint32_t pubAt = 0;    // lúc gửi lên máy chủ
+    bool dirty = false;    // có giá trị mới chưa gửi (đang giãn nhịp gửi)
+};
+static std::map<String, SenVal> senVals;
 
 // ---------- Thông tin từng ESP ----------
 struct NodeInfo {
@@ -78,6 +92,13 @@ struct NodeInfo {
     bool tgOffAlerted = false;  // đã báo Telegram "mất kết nối" (để báo lại khi có lại)
     uint8_t stairsHw = 0xFF;    // cầu thang: mạch / cảm biến nào đang chạy (SI_*), 0xFF = chưa biết
     uint32_t stairsSentAt = 0;  // lần cuối gửi cài đặt cầu thang
+    // Cảm biến (app khai báo, gửi kèm bảng kênh)
+    MsgSensorsCfg sens = {};
+    std::vector<String> skeys;  // skeys[i] = key cảm biến thứ i
+    uint32_t sensCrc = 0;       // ESP báo đang giữ danh sách nào
+    bool sensKnown = false;     // ESP đã báo (bản firmware có cảm biến)
+    uint8_t sensOk = 0;
+    uint32_t sensSentAt = 0;
 };
 static std::map<uint8_t, NodeInfo> nodes;
 
@@ -129,7 +150,7 @@ static uint32_t wifiLastOk = 0, wifiConnectedAt = 0;
 static bool wifiWasConnected = false, usingBackup = false;
 static uint32_t mqttRetryAt = 0, mqttBackoff = 1000;
 static bool mqttAuthFail = false, linkOk = false, bootLogPending = true;
-static uint32_t beaconAt = 0, tempAt = 0, healthAt = 0, schedAt = 0, nodesAt = 0, statesSaveAt = 0;
+static uint32_t beaconAt = 0, tempAt = 0, healthAt = 0, schedAt = 0, nodesAt = 0, statesSaveAt = 0, rulesAt = 0;
 static uint16_t savedLocalStates = 0;
 
 static const char *const DEV = "hg/dev/";
@@ -260,7 +281,10 @@ static String nameOf(const String &key) {
 }
 
 static void publishState(const String &key, bool on) {
+    auto prev = published.find(key);
+    bool changed = prev != published.end() && prev->second != on;  // lần đầu biết trạng thái: không tính là "vừa bật"
     published[key] = on;
+    if (changed) rules.onDevice(key, on);
     if (on) { if (!onSince.count(key)) onSince[key] = millis(); }
     else {
         onSince.erase(key);
@@ -333,11 +357,40 @@ static String loadBlob(const char *key) {
 // =============================================================
 // Bảng kênh
 // =============================================================
-static bool parseNodeConfig(const String &json, Table &t, std::vector<String> &keys, std::vector<String> &names) {
+/** Danh sách cảm biến của 1 ESP (app gửi kèm bảng kênh: "sensors": [{k, t, p, p2, f, ad, m, a, b, pe}]). */
+static void parseSensors(JsonArrayConst list, MsgSensorsCfg &c, std::vector<String> &keys) {
+    c = {};
+    keys.clear();
+    static const char *const TYPES[] = {"", "digital", "analog", "vl53l0x", "ultrasonic", "dht", "bh1750", "sht3x", "aht", "bme280", "ds18b20"};
+    for (JsonObjectConst s : list) {
+        if (c.n >= HG_MAX_SENSORS) break;
+        const char *k = s["k"] | "";
+        const char *t = s["t"] | "";
+        uint8_t type = 0;
+        for (uint8_t i = 1; i < sizeof(TYPES) / sizeof(TYPES[0]); i++) if (!strcmp(t, TYPES[i])) type = i;
+        if (!*k || !type) continue;
+        SensorDef &d = c.s[c.n++];
+        d.type = type;
+        d.pin = (int8_t)(s["p"] | -1);
+        d.pin2 = (int8_t)(s["p2"] | -1);
+        d.flags = (uint8_t)(s["f"] | 0);
+        d.addr = (uint8_t)(s["ad"] | 0);
+        d.mode = (uint8_t)(s["m"] | 0);
+        d.a = (uint16_t)(s["a"] | 0);
+        d.b = (uint16_t)(s["b"] | 0);
+        d.period = (uint16_t)(s["pe"] | 0);
+        keys.push_back(String(k));
+    }
+    c.crc = sensorsCrc(c);
+}
+
+static bool parseNodeConfig(const String &json, Table &t, std::vector<String> &keys, std::vector<String> &names,
+                            MsgSensorsCfg &sens, std::vector<String> &skeys) {
     JsonDocument doc;
     if (deserializeJson(doc, json)) return false;
     JsonArrayConst list = doc["devices"];
     if (list.isNull()) return false;
+    parseSensors(doc["sensors"], sens, skeys);
     t = {};
     keys.clear();
     names.clear();
@@ -392,6 +445,26 @@ static void sendConfig(uint8_t id) {
     n.cfgSentAt = millis();
 }
 
+/** Gửi danh sách cảm biến cho ESP phòng (ESP bản cũ không biết loại gói này -> tự bỏ qua). */
+static void sendSensors(uint8_t id) {
+    NodeInfo &n = nodes[id];
+    if (!n.hasMac || !n.hasTable || !linkOk || id == HG_MASTER_ID) return;
+    if (!n.sens.n && !n.sensKnown) return;  // không có cảm biến, ESP cũng chưa từng báo: khỏi gửi
+    size_t len = offsetof(MsgSensorsCfg, s) + n.sens.n * sizeof(SensorDef);
+    net.send(n.mac, MSG_SENSORS_CFG, id, &n.sens, len);
+    n.sensSentAt = millis();
+}
+
+/** Chân GPIO đang dùng cho thiết bị (bit g = GPIO g) -> cảm biến không được dùng trùng. */
+static uint64_t busyPinsOf(const Table &t) {
+    uint64_t m = 0;
+    for (uint8_t i = 0; i < t.n; i++) {
+        uint8_t ch = t.e[i].ch;
+        if (ch >= 1 && ch <= 8 && HG_CH_PINS[ch - 1] >= 0) m |= 1ULL << HG_CH_PINS[ch - 1];
+    }
+    return m;
+}
+
 /** Trạng thái đã biết (theo key) -> dạng bit cho bảng mới. */
 static uint16_t statesFromPublished(const NodeInfo &n) {
     uint16_t s = 0;
@@ -407,6 +480,7 @@ static void applyLocalTable() {
     if (!n.hasTable) return;
     uint16_t s = savedLocalStates ? savedLocalStates : statesFromPublished(n);
     outputs.apply(n.table, s);
+    localSensors.configure(n.sens, busyPinsOf(n.table));
 }
 
 static void handleNodeConfig(uint8_t id, const uint8_t *payload, unsigned int len) {
@@ -424,23 +498,30 @@ static void handleNodeConfig(uint8_t id, const uint8_t *payload, unsigned int le
     }
     String json = toStr(payload, len);
     Table t;
-    std::vector<String> keys, names;
-    if (!parseNodeConfig(json, t, keys, names)) {
+    std::vector<String> keys, names, skeys;
+    MsgSensorsCfg sens;
+    if (!parseNodeConfig(json, t, keys, names, sens, skeys)) {
         publishLog(HG_MASTER_ID, "Bảng kênh của ESP " + String(id) + " bị hỏng, giữ bảng cũ");
         return;
     }
     bool changed = !n.hasTable || n.table.rev != t.rev || n.keys != keys;
+    bool sensChanged = !n.hasTable || n.sens.crc != sens.crc || n.skeys != skeys;
     n.table = t;
     n.keys = keys;
     n.names = names;
+    n.sens = sens;
+    n.skeys = skeys;
     n.hasTable = true;
     rebuildRoutes();
     saveConfigJson(id, json);
     saveIds();
-    if (!changed) return;
-    Serial.printf("[cfg] ESP %u: %u thiết bị\n", id, t.n);
+    if (!changed && !sensChanged) return;
+    Serial.printf("[cfg] ESP %u: %u thiết bị, %u cảm biến\n", id, t.n, sens.n);
     if (id == HG_MASTER_ID) applyLocalTable();
-    else sendConfig(id);
+    else {
+        if (changed) sendConfig(id);
+        if (sensChanged) sendSensors(id);
+    }
 }
 
 static void loadAll() {
@@ -449,7 +530,7 @@ static void loadAll() {
         uint8_t id = (uint8_t)ids[i];
         String json = loadBlob(("c" + String(id)).c_str());
         NodeInfo &n = nodes[id];
-        if (json.length() && parseNodeConfig(json, n.table, n.keys, n.names)) n.hasTable = true;
+        if (json.length() && parseNodeConfig(json, n.table, n.keys, n.names, n.sens, n.skeys)) n.hasTable = true;
         String mk = "m" + String(id);
         if (prefs.getBytesLength(mk.c_str()) == 6) {
             prefs.getBytes(mk.c_str(), n.mac, 6);
@@ -461,7 +542,9 @@ static void loadAll() {
     applyLocalTable();
     String sch = loadBlob("sch");
     if (sch.length()) schedules.load(sch.c_str(), sch.length());
-    Serial.printf("[boot] đã đọc %u ESP, %u lịch hẹn từ flash\n", (unsigned)nodes.size(), (unsigned)schedules.size());
+    String rul = loadBlob("rul");
+    if (rul.length()) rules.load(rul.c_str(), rul.length());
+    Serial.printf("[boot] đã đọc %u ESP, %u lịch hẹn, %u luật từ flash\n", (unsigned)nodes.size(), (unsigned)schedules.size(), (unsigned)rules.size());
 }
 
 // =============================================================
@@ -605,6 +688,83 @@ static void onDeviceEvent(NodeInfo &n, const MsgEvent &ev) {
 // =============================================================
 // ESP phòng
 // =============================================================
+// =============================================================
+// Cảm biến -> luật tự động + app
+// -------------------------------------------------------------
+// Giá trị: hg/sen/<key>/v  (giữ lại) {"v":[...], "ok":1}
+// Sự kiện: hg/sen/<key>/ev (không giữ) {"ev":1|2|3}  (bấm / bấm đúp / giữ)
+// Gửi lên máy chủ tối đa 1 lần / giây / cảm biến (giới hạn EMQX 10 tin/giây);
+// luật thì chạy NGAY với mọi giá trị.
+// =============================================================
+static void publishSensor(const String &key, SenVal &s) {
+    JsonDocument d;
+    JsonArray arr = d["v"].to<JsonArray>();
+    for (uint8_t k = 0; k < s.n; k++) {
+        if (isnan(s.v[k])) arr.add(nullptr);
+        else arr.add(roundf(s.v[k] * 100) / 100);
+    }
+    d["ok"] = 1;
+    publishJson("hg/sen/" + key + "/v", d, true);
+    s.pubAt = millis();
+    s.dirty = false;
+}
+
+static void onSensorValue(const String &key, uint8_t kind, uint8_t count, const float v[3]) {
+    if (!key.length()) return;
+    if (kind == SK_EVENT) {
+        uint8_t ev = (uint8_t)v[0];
+        rules.onEvent(key, ev);
+        JsonDocument d;
+        d["ev"] = ev;
+        publishJson("hg/sen/" + key + "/ev", d, false);
+        return;
+    }
+    SenVal &s = senVals[key];
+    s.n = min<uint8_t>(count, 3);
+    for (uint8_t k = 0; k < 3; k++) s.v[k] = v[k];
+    s.at = millis();
+    rules.onSensor(key, s.n, s.v);
+    if (millis() - s.pubAt >= 1000) publishSensor(key, s);
+    else s.dirty = true;  // gửi ở sensorsLoop()
+}
+
+static void onLocalSensor(uint8_t idx, uint8_t kind, uint8_t count, const float v[3]) {
+    NodeInfo &n = nodes[HG_MASTER_ID];
+    if (idx < n.skeys.size()) onSensorValue(n.skeys[idx], kind, count, v);
+}
+
+static void sensorsLoop() {
+    for (auto &kv : senVals) {
+        if (kv.second.dirty && millis() - kv.second.pubAt >= 1000) publishSensor(kv.first, kv.second);
+    }
+}
+
+// ----- Luật tự động: cầu nối sang phần còn lại của firmware -----
+static int ruleState(const String &key) {
+    auto it = published.find(key);
+    return it == published.end() ? -1 : (it->second ? 1 : 0);
+}
+
+static bool ruleSensor(const String &key, uint8_t i, float &v) {
+    auto it = senVals.find(key);
+    if (it == senVals.end() || i >= it->second.n) return false;
+    if (millis() - it->second.at > 15UL * 60 * 1000) return false;  // quá 15 phút không có tin: coi như không biết
+    v = it->second.v[i];
+    return true;
+}
+
+static std::map<String, uint32_t> ruleNotifyAt;
+static void ruleNotify(const String &level, const String &title, const String &text, const String &ruleId) {
+    // Mỗi luật tối đa 1 thông báo / 30 giây (chống dội tin khi cảm biến chập chờn)
+    uint32_t now = millis();
+    auto it = ruleNotifyAt.find(ruleId);
+    if (it != ruleNotifyAt.end() && now - it->second < 30000) return;
+    ruleNotifyAt[ruleId] = now;
+    notify(level.c_str(), "rule", "rule:" + ruleId + ":" + String(now / 30000), title, text);
+    const char *icon = level == "alarm" ? "🚨 " : level == "warn" ? "⚠️ " : "🔔 ";
+    if (tg::configured() && tg::chatCount()) tg::send(0, String(icon) + "<b>" + esc(title) + "</b>" + (text.length() ? "\n" + esc(text) : "") + whenLine());
+}
+
 static void rememberMac(uint8_t id, const uint8_t mac[6]) {
     NodeInfo &n = nodes[id];
     if (n.hasMac && !memcmp(n.mac, mac, 6)) return;
@@ -1008,7 +1168,40 @@ static void handlePacket(const Packet &p) {
             markSeen(id);
             n.bootReported = false;  // ESP vừa khởi động: heartbeat đầu sẽ cho biết vì sao
             if (n.hasTable) sendConfig(id);
+            n.sensKnown = false;
+            if (n.sens.n) sendSensors(id);
             Serial.printf("[link] ESP %u vào mạng\n", id);
+            break;
+        }
+        case MSG_SENSOR: {
+            if (p.h.len < offsetof(MsgSensor, v) + sizeof(float)) break;
+            MsgSensor m = {};
+            memcpy(&m, p.data, min<size_t>(p.h.len, sizeof(m)));
+            markSeen(id);
+            if (m.idx < n.skeys.size()) onSensorValue(n.skeys[m.idx], m.kind, min<uint8_t>(m.count, 3), m.v);
+            break;
+        }
+        case MSG_SENSOR_INFO: {
+            if (p.h.len < sizeof(MsgSensorInfo)) break;
+            MsgSensorInfo si;
+            memcpy(&si, p.data, sizeof(si));
+            markSeen(id);
+            n.sensKnown = true;
+            n.sensCrc = si.crc;
+            if (n.sensOk != si.ok) {
+                // Cảm biến hỏng / có lại -> app hiện "chưa đọc được" (giữ giá trị cũ, chỉ đổi cờ ok)
+                for (size_t i = 0; i < n.skeys.size(); i++) {
+                    bool was = n.sensOk & (1 << i), now = si.ok & (1 << i);
+                    if (was && !now) {
+                        JsonDocument d;
+                        d["ok"] = 0;
+                        publishJson("hg/sen/" + n.skeys[i] + "/v", d, true);
+                        senVals.erase(n.skeys[i]);
+                    }
+                }
+                n.sensOk = si.ok;
+            }
+            if (n.hasTable && si.crc != n.sens.crc && millis() - n.sensSentAt > 3000) sendSensors(id);
             break;
         }
         case MSG_HEARTBEAT: {
@@ -1128,6 +1321,8 @@ static void nodesLoop() {
             batchAdd(offBatch, id);  // gửi gộp ở flushLinkBatches()
         }
         if (n.online && n.hasTable && n.hasHb && n.hb.cfgRev != n.table.rev && millis() - n.cfgSentAt > CONFIG_RETRY_MS) sendConfig(id);
+        // ESP chưa báo đang giữ danh sách cảm biến (bản cũ / mất gói): nhắc lại mỗi 30 giây
+        if (n.online && n.hasTable && n.sens.n && !n.sensKnown && millis() - n.sensSentAt > 30000) sendSensors(id);
     }
 }
 
@@ -1525,6 +1720,19 @@ static void handleSchedules(const uint8_t *payload, unsigned int len) {
     Serial.printf("[sched] %u lịch hẹn\n", (unsigned)schedules.size());
 }
 
+static void handleRules(const uint8_t *payload, unsigned int len) {
+    String json = toStr(payload, len);
+    if (!rules.load(json.c_str(), json.length())) {
+        publishLog(HG_MASTER_ID, "Luật tự động nhận được bị hỏng, giữ luật cũ");
+        return;
+    }
+    if (loadBlob("rul") != json) {
+        if (json.length() > 12000) publishLog(HG_MASTER_ID, "Luật tự động quá dài để lưu flash (" + String(json.length()) + " byte): vẫn chạy nhưng mất điện sẽ phải chờ máy chủ gửi lại");
+        else prefs.putBytes("rul", json.c_str(), json.length());
+    }
+    Serial.printf("[rule] %u luật\n", (unsigned)rules.size());
+}
+
 static void onMqtt(char *topicC, uint8_t *payload, unsigned int len) {
     String topic(topicC);
     if (topic.startsWith(DEV)) {
@@ -1556,6 +1764,7 @@ static void onMqtt(char *topicC, uint8_t *payload, unsigned int len) {
         return;
     }
     if (topic == "hg/home/schedules") handleSchedules(payload, len);
+    else if (topic == "hg/home/rules") handleRules(payload, len);
 }
 
 static void publishMasterHealth() {
@@ -1641,7 +1850,7 @@ static void connectMqtt() {
     mqttBackoff = 1000;
     mqttAuthFail = false;
     publishStatus(HG_MASTER_ID, true);
-    const char *subs[] = {"hg/node/+/config", "hg/node/+/cmd", "hg/node/+/ota", "hg/node/0/tgcmd", "hg/dev/+/+/set", "hg/dev/+/+/cfg", "hg/dev/+/+/attrs", "hg/home/schedules"};
+    const char *subs[] = {"hg/node/+/config", "hg/node/+/cmd", "hg/node/+/ota", "hg/node/0/tgcmd", "hg/dev/+/+/set", "hg/dev/+/+/cfg", "hg/dev/+/+/attrs", "hg/home/schedules", "hg/home/rules"};
     for (const char *s : subs) mqtt.subscribe(s, 1);
     publishMasterHealth();
     publishTgStatus();
@@ -1767,6 +1976,13 @@ static void serialLoop() {
         }
         Serial.printf("  ESP-NOW gửi OK %u, lỗi %u | gói bị từ chối %u | mã hóa %s\n",
             (unsigned)net.sentOk(), (unsigned)net.sentFail(), (unsigned)net.rejected(), net.encrypted() ? "có" : "không");
+        localSensors.printInfo();
+        for (auto &kv : senVals) {
+            Serial.printf("  cảm biến %s:", kv.first.c_str());
+            for (uint8_t k = 0; k < kv.second.n; k++) Serial.printf(" %.2f", kv.second.v[k]);
+            Serial.printf(" (%lu giây trước)\n", (unsigned long)((millis() - kv.second.at) / 1000));
+        }
+        Serial.println("  " + rules.status());
     } else if (line == "reboot") {
         reboot();
     } else if (line == "factory") {
@@ -1788,6 +2004,9 @@ void setup() {
 
     outputs.begin();
     outputs.onDone(onLocalDone);
+    localSensors.begin(onLocalSensor, [](const String &text) { publishLog(HG_MASTER_ID, text); });
+    rules.setClock(&schedules);  // dùng chung toạ độ nhà + múi giờ với lịch hẹn
+    rules.setEnv({[](const String &key, bool on) { command(key, on); }, ruleState, ruleSensor, ruleNotify});
     loadAll();
 
     bool hasSecrets = loadSecrets(sec);
@@ -1860,7 +2079,9 @@ void loop() {
 
     pendingLoop();
     outputs.loop();
-    if (now - nodesAt >= 1000) { nodesAt = now; nodesLoop(); }
+    localSensors.loop(now);
+    if (now - rulesAt >= 100) { rulesAt = now; rules.loop(net.now()); }
+    if (now - nodesAt >= 1000) { nodesAt = now; nodesLoop(); sensorsLoop(); }
     if (now - tempAt >= TEMP_EVERY_MS) { tempAt = now; publishTemp(HG_MASTER_ID, chipTemp()); }
     if (now - healthAt >= HG_HEALTH_MS) publishMasterHealth();
     if (now - schedAt >= 5000) {

@@ -70,6 +70,8 @@ export function createStore(initialHome, transport) {
      */
     const nodes = new Map();
     const timers = new Map();
+    /** mã cảm biến -> { v: [..], ok, at } (giá trị mới nhất ESP báo) */
+    const sensors = new Map();
     const listeners = new Set();
     let status = 'connecting'; // demo | connecting | online | offline | auth (sai tài khoản)
     let home = initialHome;
@@ -164,6 +166,16 @@ export function createStore(initialHome, transport) {
             if (drop > 0) n.history.splice(0, drop);
             n.last = n.history[n.history.length - 1] || null;
             emit({ type: 'telemetry', nodeId });
+        },
+        /** Giá trị cảm biến: { v: [...], ok: 1 } | { ok: 0 } (chưa đọc được) | null (đã xóa). */
+        onSensor(key, data) {
+            if (!data) sensors.delete(key);
+            else sensors.set(key, { ...sensors.get(key), ...data, at: Date.now() });
+            emit({ type: 'sensor', key });
+        },
+        /** Nút / cảm biến chạm: 1 bấm, 2 bấm đúp, 3 giữ. */
+        onSensorEvent(key, ev) {
+            emit({ type: 'sensorEvent', key, ev });
         }
     });
 
@@ -208,6 +220,7 @@ export function createStore(initialHome, transport) {
 
     return {
         get: key => states.get(key),
+        sensor: key => sensors.get(key) || null,
         node: id => nodes.get(id),
         status: () => status,
         transportName: transport.name,
@@ -266,6 +279,9 @@ export function createStore(initialHome, transport) {
 
         /** Chỉ dùng khi thử (demo): giả lập cảm biến thấy người. */
         simulate: (key, detail) => transport.simulate?.(key, detail),
+        /** Bản demo: bấm vào cảm biến để đổi trạng thái / giả lập bấm nút. */
+        pokeSensor: key => transport.poke?.(key),
+        canPokeSensor: typeof transport.poke === 'function',
         canSimulate: typeof transport.simulate === 'function',
 
         /** Đếm số thiết bị đang bật trong một danh sách. */

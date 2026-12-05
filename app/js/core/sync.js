@@ -5,6 +5,8 @@
 //   hg/home/config     cấu hình nhà (phòng, thiết bị, ESP, kênh, góc servo)
 //   hg/home/scenes     kịch bản tự tạo
 //   hg/home/schedules  lịch hẹn giờ (kèm sẵn danh sách lệnh để ESP trung tâm chạy)
+//   hg/home/auto       cảm biến + luật tự động (bản để app sửa)
+//     + hg/home/rules  luật đã dịch gọn cho ESP trung tâm chạy (app không đọc lại)
 // Kèm theo: hg/node/<số>/config = bảng kênh gọn cho từng ESP.
 //
 // Quy tắc: mỗi tài liệu có số "rev" (thời điểm sửa). Bản nào rev lớn hơn thì thắng.
@@ -16,6 +18,7 @@
 // =============================================================
 
 import { DOCS, buildNodeConfigs } from './protocol.js';
+import { compileRules } from './auto.js';
 import { logError } from './errlog.js';
 
 const REV_KEY = 'hg.sync.revs';
@@ -34,8 +37,8 @@ const store = (storage, key, value) => {
  * scenes, schedules: các bộ quản lý kịch bản / lịch
  * by:        tên người sửa (hiện cho máy khác biết)
  */
-export function createSync({ docs, app, scenes, schedules, by = '', storage = localStorage, onRemote }) {
-    const revs = { config: 0, scenes: 0, schedules: 0, ...load(storage, REV_KEY, {}) };
+export function createSync({ docs, app, scenes, schedules, auto, by = '', storage = localStorage, onRemote }) {
+    const revs = { config: 0, scenes: 0, schedules: 0, auto: 0, ...load(storage, REV_KEY, {}) };
     const remote = {};       // rev đang có trên máy chủ
     const lastSent = {};     // nội dung đã gửi (để không gửi lại khi không đổi gì)
     let publishedNodes = load(storage, NODES_KEY, []);
@@ -45,8 +48,12 @@ export function createSync({ docs, app, scenes, schedules, by = '', storage = lo
 
     const saveRevs = () => store(storage, REV_KEY, revs);
 
+    const compiled = () => compileRules(auto.rules(), { scenes, home: app.home(), sensors: auto.sensors() });
+
     // ----- Đóng gói từng tài liệu -----
     const content = {
+        // run: luật đã dịch -> kịch bản / thiết bị đổi thì bản dịch đổi theo, tự gửi lại
+        auto: () => ({ sensors: auto.sensors(), rules: auto.rules(), run: compiled() }),
         config: () => ({ data: app.home().raw }),
         scenes: () => ({ list: scenes.exportCustom() }),
         schedules: () => {
@@ -69,7 +76,7 @@ export function createSync({ docs, app, scenes, schedules, by = '', storage = lo
     };
 
     function publishNodeConfigs(rev) {
-        const tables = buildNodeConfigs(app.home(), rev);
+        const tables = buildNodeConfigs(app.home(), rev, auto.sensors());
         tables.forEach((table, id) => docs.publishNodeConfig(id, table));
         // ESP đã bị xóa khỏi nhà: xóa bảng cũ trên máy chủ
         publishedNodes.filter(id => !tables.has(id)).forEach(id => docs.publishNodeConfig(id, null));
@@ -84,7 +91,8 @@ export function createSync({ docs, app, scenes, schedules, by = '', storage = lo
         if (!ok) return false;
         remote[name] = revs[name];
         lastSent[name] = JSON.stringify(body);
-        if (name === 'config') publishNodeConfigs(revs[name]);
+        if (name === 'config' || name === 'auto') publishNodeConfigs(revs.config || 1);
+        if (name === 'auto') docs.publishDoc('rules', { rev: revs.auto, list: body.run });
         return true;
     }
 
@@ -98,6 +106,8 @@ export function createSync({ docs, app, scenes, schedules, by = '', storage = lo
         if (ready) publish(name);
         // Lịch gửi kèm lệnh của kịch bản -> kịch bản / cấu hình đổi thì lịch cũng phải gửi lại
         if (name !== 'schedules') localChanged('schedules');
+        // Luật đã dịch có tên thiết bị / lệnh của kịch bản -> cấu hình / kịch bản đổi thì dịch lại
+        if (name === 'config' || name === 'scenes') localChanged('auto');
     }
 
     function apply(name, doc) {
@@ -107,6 +117,7 @@ export function createSync({ docs, app, scenes, schedules, by = '', storage = lo
         try {
             if (name === 'config') app.applyRemoteHome(doc.data);
             if (name === 'scenes') scenes.importCustom(doc.list);
+            if (name === 'auto') auto.importAll(doc);
             if (name === 'schedules') schedules.importAll((doc.list || []).map(({ actions, endActions, ...s }) => s));
             revs[name] = rev;
             saveRevs();
@@ -151,6 +162,7 @@ export function createSync({ docs, app, scenes, schedules, by = '', storage = lo
 
     scenes.onChange(() => localChanged('scenes'));
     schedules.onChange(() => localChanged('schedules'));
+    auto.onChange(() => localChanged('auto'));
 
     return {
         /** Gọi sau khi cấu hình nhà được sửa trên máy này. */
