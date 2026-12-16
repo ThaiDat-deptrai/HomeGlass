@@ -58,13 +58,13 @@ Tài liệu này ghi các nguyên tắc đã làm (✅) và sẽ làm khi viết
 | ✅ **Hàng đợi servo** + nguồn 5V riêng | Nhiều servo không chạy cùng lúc → không sụt áp làm ESP khởi động lại. |
 | ✅ **Chống nóng C3** | 80 MHz, không nối WiFi nhà, tự giảm công suất phát; quá 80°C tự hạ mức thấp nhất + báo app. |
 | ✅ **An toàn ESP-NOW** | Chữ ký HMAC + chống phát lại + mã hóa: ESP lạ không giả được lệnh. |
-| ✅ **TLS kiểm tra chứng chỉ** | ESP trung tâm chỉ gửi mật khẩu cho đúng máy chủ HiveMQ thật. |
+| ✅ **TLS kiểm tra chứng chỉ** | ESP trung tâm chỉ gửi mật khẩu cho đúng máy chủ EMQX Cloud thật (chứng chỉ trong `firmware/src/master/ca_cert.h`; đã bỏ HiveMQ từ 2026-11-28). |
 | ✅ **Báo cáo sức khỏe** | Nhiệt độ (10 giây/lần), phiên bản, thời gian chạy, lý do khởi động lại, chất lượng sóng → app. |
 | ✅ **Gửi lỗi lên MQTT** | Sụt áp, servo kẹt, chip nóng... hiện trong Nhật ký lỗi của app. |
 | ✅ **Tìm ESP / khởi động lại từ app** | Nút "Nháy đèn tìm ESP" + "Khởi động lại" trong trang mỗi ESP. |
 | ✅ **Khôi phục cài đặt gốc** | Giữ nút BOOT 10 giây → xóa bảng kênh (giữ số ESP), trung tâm tự gửi lại. |
 | ✅ **ESP trung tâm giữ lịch hẹn** | App tắt, điện thoại hết pin → lịch vẫn chạy (giờ lấy từ Internet). |
-| ⏳ **Cập nhật qua WiFi (OTA) có quay lui** | Nạp code mới mà lỗi → ESP tự quay về bản cũ đang chạy tốt. Bước tiếp theo. |
+| ✅ **Cập nhật qua WiFi (OTA) có quay lui** (từ firmware 0.2.0) | Trung tâm tải bin từ GitHub Pages, kiểm SHA-256 + chip id, rồi chuyển cho ESP phòng qua ESP-NOW. Bản mới phải tự xác nhận (trung tâm: nối MQTT trong 10 phút; ESP phòng: có beacon trong 5 phút), nếu không ESP tự quay về bản cũ. Cách phát hành: [`nap-code.md`](nap-code.md). |
 | ⏳ **DS3231** (tùy chọn) | Mất điện + mất Internet cùng lúc vẫn biết giờ để chạy lịch. |
 
 ## 5. Quy trình khi có sự cố
